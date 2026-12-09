@@ -29,6 +29,8 @@
 		accountMode?: 'selection' | 'navigation';
 		/** Current connected account pair in navigation mode. Omit or pass null for no current row. */
 		currentAccount?: Pick<ConnectedAccount, 'address' | 'walletId'> | null;
+		/** Shown on the default trigger while no account is connected in this scope. */
+		connectLabel?: string;
 		/** Algorand node client (required) */
 		algodClient: Algodv2;
 		/** Indexer client (optional) */
@@ -86,7 +88,8 @@
 		trigger,
 		onAccountPicked,
 		accountMode = 'selection',
-		currentAccount = null
+		currentAccount = null,
+		connectLabel
 	}: Props = $props();
 
 	// Resolve scope (intentionally captured once at init -- scope identity must not change after mount)
@@ -310,7 +313,11 @@
 				</span>
 			{:else}
 				<span class="avm-wallet__placeholder">
-					{accountMode === 'navigation' ? 'Your accounts' : 'Select Account'}
+					{connectLabel && walletStore.accounts.length === 0
+						? connectLabel
+						: accountMode === 'navigation'
+							? 'Your accounts'
+							: 'Select Account'}
 				</span>
 			{/if}
 
