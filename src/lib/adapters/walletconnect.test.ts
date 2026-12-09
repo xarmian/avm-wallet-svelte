@@ -809,6 +809,35 @@ describe('WalletConnectAdapter handlers sharing a scope', () => {
 			second();
 		}
 	});
+
+	it('keeps a function subscribed twice after one of its subscriptions is removed', async () => {
+		const seen: WalletConnectModalEvent[] = [];
+		const handler = (e: WalletConnectModalEvent) => seen.push(e);
+		const first = onWalletConnectModal(handler, 'a');
+		const second = onWalletConnectModal(handler, 'a');
+		try {
+			first();
+			const { a } = await connectInA();
+			expect(shows(seen)).toEqual([showOf(a)]);
+		} finally {
+			second();
+		}
+	});
+
+	it('keeps a session handler subscribed twice after one of its subscriptions is removed', async () => {
+		const seen: string[] = [];
+		const handler = (e: { type: string }) => seen.push(e.type);
+		const first = onSessionStateChange(handler, 'a');
+		const second = onSessionStateChange(handler, 'a');
+		try {
+			first();
+			const { client } = await connectInA();
+			client.emit('session_expire', { topic: 'A' });
+			expect(seen).toEqual(['expired']);
+		} finally {
+			second();
+		}
+	});
 });
 
 describe('WalletConnectAdapter pending removals', () => {
