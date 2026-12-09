@@ -52,10 +52,56 @@ export type SessionStateEvent =
 	| { type: 'disconnected'; walletId: string };
 
 /**
- * Scoped handler maps. Each scope gets its own modal and session handlers.
+ * Scoped subscriptions. Each scope keeps every subscriber's modal and session handlers,
+ * so several components on one scope each receive events and unsubscribe independently.
+ * Each subscription is its own entry, so the same function subscribed twice is two
+ * subscriptions, and unsubscribing one leaves the other.
  */
-const modalHandlers = new Map<string, WalletConnectModalHandler>();
-const sessionStateHandlers = new Map<string, SessionStateHandler>();
+type Subscription<H> = { handler: H };
+const modalHandlers = new Map<string, Set<Subscription<WalletConnectModalHandler>>>();
+const sessionStateHandlers = new Map<string, Set<Subscription<SessionStateHandler>>>();
+
+/**
+ * Add a subscription to its scope. The returned unsubscribe removes only that subscription
+ * and is safe to call more than once.
+ */
+function subscribe<H>(
+	handlers: Map<string, Set<Subscription<H>>>,
+	scopeId: string,
+	handler: H
+): () => void {
+	let set = handlers.get(scopeId);
+	if (!set) {
+		set = new Set();
+		handlers.set(scopeId, set);
+	}
+	const subscription: Subscription<H> = { handler };
+	set.add(subscription);
+	return () => {
+		const current = handlers.get(scopeId);
+		if (!current?.delete(subscription)) return;
+		if (current.size === 0) handlers.delete(scopeId);
+	};
+}
+
+/**
+ * Call every subscription in a scope. A handler that throws is logged and does not stop the rest.
+ */
+function emit<E>(
+	handlers: Map<string, Set<Subscription<(event: E) => void>>>,
+	scopeId: string,
+	event: E
+): void {
+	const set = handlers.get(scopeId);
+	if (!set) return;
+	for (const { handler } of [...set]) {
+		try {
+			handler(event);
+		} catch (error) {
+			console.error(`[walletconnect:${scopeId}] Event handler failed:`, error);
+		}
+	}
+}
 
 /**
  * Register a handler for session state changes.
@@ -67,10 +113,7 @@ export function onSessionStateChange(
 	handler: SessionStateHandler,
 	scopeId = 'default'
 ): () => void {
-	sessionStateHandlers.set(scopeId, handler);
-	return () => {
-		sessionStateHandlers.delete(scopeId);
-	};
+	return subscribe(sessionStateHandlers, scopeId, handler);
 }
 
 /**
@@ -82,10 +125,7 @@ export function onWalletConnectModal(
 	handler: WalletConnectModalHandler,
 	scopeId = 'default'
 ): () => void {
-	modalHandlers.set(scopeId, handler);
-	return () => {
-		modalHandlers.delete(scopeId);
-	};
+	return subscribe(modalHandlers, scopeId, handler);
 }
 
 /**
@@ -474,7 +514,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			this.session = null;
 			this._accounts = [];
 			this.clearPersistedSession();
-			sessionStateHandlers.get(this.scopeId)?.({
+			emit(sessionStateHandlers, this.scopeId, {
 				type: expired ? 'expired' : 'deleted',
 				walletId: this.id
 			});
@@ -495,7 +535,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			this.session = null;
 			this._accounts = [];
 			this.clearPersistedSession();
-			sessionStateHandlers.get(this.scopeId)?.({ type: 'expired', walletId: this.id });
+			emit(sessionStateHandlers, this.scopeId, { type: 'expired', walletId: this.id });
 		}
 	};
 
@@ -504,7 +544,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 	 * Bound as an instance method to allow proper removal.
 	 */
 	private handleDisplayUri = (uri: string): void => {
-		modalHandlers.get(this.scopeId)?.({ type: 'show', uri, walletName: this.name });
+		emit(modalHandlers, this.scopeId, { type: 'show', uri, walletName: this.name });
 	};
 
 	/**
@@ -537,7 +577,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 				this.session = null;
 				this._accounts = [];
 				this.clearPersistedSession();
-				sessionStateHandlers.get(this.scopeId)?.({ type: 'disconnected', walletId: this.id });
+				emit(sessionStateHandlers, this.scopeId, { type: 'disconnected', walletId: this.id });
 				return false;
 			}
 		} catch {
@@ -547,7 +587,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 				this.session = null;
 				this._accounts = [];
 				this.clearPersistedSession();
-				sessionStateHandlers.get(this.scopeId)?.({ type: 'disconnected', walletId: this.id });
+				emit(sessionStateHandlers, this.scopeId, { type: 'disconnected', walletId: this.id });
 				return false;
 			}
 		}
@@ -771,7 +811,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			const sessionData = await provider.connect(connectParams);
 
 			// Hide modal after connection attempt
-			modalHandlers.get(this.scopeId)?.({ type: 'hide' });
+			emit(modalHandlers, this.scopeId, { type: 'hide' });
 
 			if (!sessionData) {
 				throw new Error('Failed to establish WalletConnect session');
@@ -790,7 +830,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 			return this._accounts;
 		} catch (error) {
-			modalHandlers.get(this.scopeId)?.({ type: 'hide' });
+			emit(modalHandlers, this.scopeId, { type: 'hide' });
 			this.clearPersistedSession(keepTopic);
 			throw error;
 		} finally {
@@ -836,7 +876,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 		this.session = null;
 		this._accounts = [];
 		this.clearPersistedSession(!removed);
-		modalHandlers.get(this.scopeId)?.({ type: 'hide' });
+		emit(modalHandlers, this.scopeId, { type: 'hide' });
 	}
 
 	isConnected(): boolean {

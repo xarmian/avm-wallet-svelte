@@ -715,6 +715,131 @@ describe('WalletConnectAdapter pairing URI', () => {
 	});
 });
 
+describe('WalletConnectAdapter handlers sharing a scope', () => {
+	const shows = (events: WalletConnectModalEvent[]) => events.filter((e) => e.type === 'show');
+	const showOf = (adapter: WalletConnectAdapter) => ({
+		type: 'show',
+		uri: 'wc:test@2',
+		walletName: adapter.name
+	});
+
+	/** Connect an adapter in scope 'a', which emits its pairing URI to that scope. */
+	async function connectInA() {
+		const client = fakeClient([]);
+		const a = await adapterOn(client, 'voiwallet', { scope: 'a' });
+		client.approveNext(session('A', 1000));
+		await a.connect();
+		return { client, a };
+	}
+
+	it.each([
+		['first', 0, 1],
+		['second', 1, 0]
+	] as const)(
+		'keeps showing pairing URIs to the other subscriber after the %s unsubscribes',
+		async (_, gone, kept) => {
+			const seen: WalletConnectModalEvent[][] = [[], []];
+			const off = seen.map((events) => onWalletConnectModal((e) => events.push(e), 'a'));
+			try {
+				off[gone]();
+				const { a } = await connectInA();
+				expect(shows(seen[kept])).toEqual([showOf(a)]);
+				expect(seen[gone]).toEqual([]);
+			} finally {
+				off.forEach((f) => f());
+			}
+		}
+	);
+
+	it('shows pairing URIs to every subscriber in the scope', async () => {
+		const seen: WalletConnectModalEvent[][] = [[], []];
+		const off = seen.map((events) => onWalletConnectModal((e) => events.push(e), 'a'));
+		try {
+			const { a } = await connectInA();
+			expect(shows(seen[0])).toEqual([showOf(a)]);
+			expect(shows(seen[1])).toEqual([showOf(a)]);
+		} finally {
+			off.forEach((f) => f());
+		}
+	});
+
+	it('still shows pairing URIs to the other subscribers when one throws', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const seen: WalletConnectModalEvent[] = [];
+		const off = [
+			onWalletConnectModal(() => {
+				throw new Error('handler failed');
+			}, 'a'),
+			onWalletConnectModal((e) => seen.push(e), 'a')
+		];
+		try {
+			const { a } = await connectInA();
+			expect(shows(seen)).toEqual([showOf(a)]);
+			expect(error).toHaveBeenCalled();
+		} finally {
+			off.forEach((f) => f());
+		}
+	});
+
+	it('keeps reporting session state to the other subscriber after one unsubscribes', async () => {
+		const seen: string[][] = [[], []];
+		const off = seen.map((states) => onSessionStateChange((e) => states.push(e.type), 'a'));
+		try {
+			off[0]();
+			const { client, a } = await connectInA();
+			client.emit('session_expire', { topic: 'A' });
+			expect(a.isConnected()).toBe(false);
+			expect(seen[1]).toEqual(['expired']);
+			expect(seen[0]).toEqual([]);
+		} finally {
+			off.forEach((f) => f());
+		}
+	});
+
+	it('removes only its own handler when an unsubscribe is called twice', async () => {
+		const seen: WalletConnectModalEvent[][] = [[], []];
+		const first = onWalletConnectModal((e) => seen[0].push(e), 'a');
+		const second = onWalletConnectModal((e) => seen[1].push(e), 'a');
+		try {
+			first();
+			first();
+			const { a } = await connectInA();
+			expect(shows(seen[1])).toEqual([showOf(a)]);
+		} finally {
+			second();
+		}
+	});
+
+	it('keeps a function subscribed twice after one of its subscriptions is removed', async () => {
+		const seen: WalletConnectModalEvent[] = [];
+		const handler = (e: WalletConnectModalEvent) => seen.push(e);
+		const first = onWalletConnectModal(handler, 'a');
+		const second = onWalletConnectModal(handler, 'a');
+		try {
+			first();
+			const { a } = await connectInA();
+			expect(shows(seen)).toEqual([showOf(a)]);
+		} finally {
+			second();
+		}
+	});
+
+	it('keeps a session handler subscribed twice after one of its subscriptions is removed', async () => {
+		const seen: string[] = [];
+		const handler = (e: { type: string }) => seen.push(e.type);
+		const first = onSessionStateChange(handler, 'a');
+		const second = onSessionStateChange(handler, 'a');
+		try {
+			first();
+			const { client } = await connectInA();
+			client.emit('session_expire', { topic: 'A' });
+			expect(seen).toEqual(['expired']);
+		} finally {
+			second();
+		}
+	});
+});
+
 describe('WalletConnectAdapter pending removals', () => {
 	const OWNER = 'wc-session-owner-voiwallet';
 	const TOPIC = 'wc-session-topic-voiwallet';
