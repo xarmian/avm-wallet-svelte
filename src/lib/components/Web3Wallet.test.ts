@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import type { Algodv2 } from 'algosdk';
 import Web3Wallet from './Web3Wallet.svelte';
-import { createWalletScope, registerScope } from '../state/scope.svelte.js';
+import { createWalletScope, getScope, registerScope } from '../state/scope.svelte.js';
 
 afterEach(() => {
 	cleanup();
@@ -107,4 +107,45 @@ it('re-measures when the window is resized while the dropdown is open', async ()
 	left = window.innerWidth - 180;
 	await fireEvent(window, new Event('resize'));
 	expect(view.getByRole('dialog').classList.contains('avm-wallet__dropdown--end')).toBe(true);
+});
+
+it('shows connectLabel on the default trigger when no account is connected', () => {
+	const props = setup();
+	const view = render(Web3Wallet, { props: { ...props, connectLabel: 'Connect Wallet' } });
+	expect(view.getByRole('button', { name: /Connect Wallet/ })).toBeTruthy();
+	expect(view.queryByRole('button', { name: /Select Account/ })).toBeNull();
+});
+
+it('keeps the Select Account placeholder when connectLabel is omitted', () => {
+	const props = setup();
+	const view = render(Web3Wallet, { props });
+	expect(view.getByRole('button', { name: /Select Account/ })).toBeTruthy();
+});
+
+it('ignores connectLabel once an account is connected but not the trigger account', () => {
+	// Selection mode auto-selects on add, so "connected but none shown" is reached in
+	// navigation mode with no current account.
+	const props = setup();
+	getScope(props.scope)!.walletStore.addAccounts([
+		{ address: 'ADDR', walletId: 'pera', authenticated: false, isWatch: false }
+	]);
+	const view = render(Web3Wallet, {
+		props: {
+			...props,
+			accountMode: 'navigation',
+			currentAccount: null,
+			connectLabel: 'Connect Wallet'
+		}
+	});
+	expect(view.getByRole('button', { name: /Your accounts/ })).toBeTruthy();
+	expect(view.queryByRole('button', { name: /Connect Wallet/ })).toBeNull();
+});
+
+it('shows connectLabel in navigation mode when no account is connected', () => {
+	const props = setup();
+	const view = render(Web3Wallet, {
+		props: { ...props, accountMode: 'navigation', connectLabel: 'Connect Wallet' }
+	});
+	expect(view.getByRole('button', { name: /Connect Wallet/ })).toBeTruthy();
+	expect(view.queryByRole('button', { name: /Your accounts/ })).toBeNull();
 });

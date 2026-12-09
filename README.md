@@ -76,6 +76,7 @@ to show only Pera and Kibisis:
 | ---------------- | --------------------------------------------------------- | ------------- |
 | `accountMode`    | `'selection' \| 'navigation'`                             | `'selection'` |
 | `currentAccount` | `Pick<ConnectedAccount, 'address' \| 'walletId'> \| null` | `null`        |
+| `connectLabel`   | `string`                                                  | —             |
 
 Selection mode keeps the trigger and marked row tied to `walletStore.selectedAccount`.
 It ignores `currentAccount`. Navigation mode uses `currentAccount` instead, matching
@@ -93,6 +94,12 @@ without calling `selectAccount`. The store can still auto-select while restoring
 adding, or removing accounts; restore, programmatic selection, and passive store
 changes never call `onAccountPicked`. With no connected accounts, the trigger still
 opens the picker and its Add Account path.
+
+`connectLabel` is the label on the default trigger while no account is connected,
+for example `connectLabel="Connect Wallet"`. Otherwise the trigger shows the selected
+account or **Select Account** (**Your accounts** in navigation mode). It applies in
+both modes, and does not change the modal title or dialog names. A custom `trigger`
+snippet replaces the default trigger and ignores it.
 
 Keep the current pair in reactive state and handle picks:
 
