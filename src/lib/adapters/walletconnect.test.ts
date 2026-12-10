@@ -936,3 +936,91 @@ describe('WalletConnectAdapter pending removals', () => {
 		expect(localStorage.getItem(PENDING)).toBeNull();
 	});
 });
+
+describe('WalletConnectAdapter connect validation', () => {
+	const OWNER = 'wc-session-owner-voiwallet';
+	const TOPIC = 'wc-session-topic-voiwallet';
+	const PENDING = 'wc-session-pending-voiwallet';
+	const SIGNING_ERROR = /did not grant transaction signing/;
+
+	const withoutSigning = (topic: string) => {
+		const bad = session(topic, 2000);
+		bad.namespaces.algorand.methods = [];
+		return bad;
+	};
+	const withoutNamespace = (topic: string) => {
+		const bad = session(topic, 2000);
+		bad.namespaces = {};
+		return bad;
+	};
+
+	it.each([
+		['an algorand namespace without algo_signTxn', withoutSigning],
+		['no algorand namespace', withoutNamespace]
+	])('refuses and removes a session with %s', async (_label, build) => {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client);
+		client.approveNext(build('bad'));
+		await expect(adapter.connect()).rejects.toThrow(SIGNING_ERROR);
+		expect(deleted(client)).toContain('bad');
+		expect(client.topics()).toEqual([]);
+		expect(localStorage.getItem(TOPIC)).toBeNull();
+		expect(localStorage.getItem(OWNER)).toBeNull();
+		expect(adapter.isConnected()).toBe(false);
+		expect(internals(adapter)._accounts).toEqual([]);
+		expect(internals(adapter).session).toBeNull();
+	});
+
+	it('quarantines the refused session when its removal fails', async () => {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client);
+		client.disconnect.mockRejectedValue(new Error('offline'));
+		client.approveNext(withoutSigning('bad'));
+		await expect(adapter.connect()).rejects.toThrow(SIGNING_ERROR);
+		expect(deleted(client)).toContain('bad');
+		expect(client.topics()).toEqual(['bad']);
+		expect(quarantined()).toEqual(['bad']);
+		expect(localStorage.getItem(TOPIC)).toBeNull();
+		expect(localStorage.getItem(OWNER)).toBeNull();
+		expect(adapter.isConnected()).toBe(false);
+		// A later reload adopts nothing
+		const next = reloaded(client);
+		const again = await adapterOn(next);
+		expect(again.isConnected()).toBe(false);
+		expect(localStorage.getItem(TOPIC)).toBeNull();
+	});
+
+	it('keeps a pending old topic recorded, not quarantined, when the new session is refused', async () => {
+		localStorage.setItem(OWNER, 'voiwallet');
+		const client = fakeClient([session('stale', 1000)]);
+		const adapter = await adapterOn(client);
+		// Only the old session cannot be removed; the refused one can
+		const online = client.disconnect.getMockImplementation()!;
+		client.disconnect.mockImplementation(async (arg: { topic: string }) => {
+			if (arg.topic === 'stale') throw new Error('offline');
+			return online(arg);
+		});
+		await adapter.disconnect().catch(() => {});
+		expect(client.topics()).toEqual(['stale']);
+		client.approveNext(withoutSigning('bad'));
+		await expect(adapter.connect()).rejects.toThrow(SIGNING_ERROR);
+		expect(localStorage.getItem(TOPIC)).toBe('stale');
+		expect(localStorage.getItem(PENDING)).toBe('stale');
+		expect(quarantined()).toEqual([]);
+		expect(client.topics()).toEqual(['stale']);
+		expect(adapter.isConnected()).toBe(false);
+	});
+
+	it('still connects and records a session that grants algo_signTxn', async () => {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client);
+		client.approveNext(session('good', 2000));
+		const accounts = await adapter.connect();
+		expect(accounts).toEqual([{ address: account.addr.toString() }]);
+		expect(adapter.isConnected()).toBe(true);
+		expect(localStorage.getItem(TOPIC)).toBe('good');
+		expect(localStorage.getItem(OWNER)).toBe('voiwallet');
+		expect(deleted(client)).toEqual([]);
+		expect(quarantined()).toEqual([]);
+	});
+});
