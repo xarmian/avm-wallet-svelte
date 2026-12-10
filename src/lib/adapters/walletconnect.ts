@@ -648,7 +648,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			return;
 		}
 
-		if (!algorandNs.methods?.includes('algo_signTxn')) {
+		if (!this.hasSigningNamespace(existingSession)) {
 			console.log(`[${this.id}:${this.scopeId}] Session missing algo_signTxn method`);
 			await this.cleanupInvalidSession(existingSession);
 			return;
@@ -716,6 +716,11 @@ export class WalletConnectAdapter implements WalletAdapter {
 		if (mine && this.isStored(mine) && !(await this.removeTopic(mine, 'Reconnecting'))) return;
 		localStorage.removeItem(this.sessionTopicKey);
 		localStorage.removeItem(this.pendingRemovalKey);
+	}
+
+	/** Whether the session grants the algorand namespace with the algo_signTxn method. */
+	private hasSigningNamespace(session: WCSession): boolean {
+		return !!session.namespaces['algorand']?.methods?.includes('algo_signTxn');
 	}
 
 	/** Remove an invalid recorded session, keeping its topic recorded until the removal took. */
@@ -815,6 +820,16 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 			if (!sessionData) {
 				throw new Error('Failed to establish WalletConnect session');
+			}
+
+			// A wallet that did not grant signing cannot be used: remove its session, and
+			// quarantine it if the removal fails so a later load never adopts it
+			if (!this.hasSigningNamespace(sessionData as WCSession)) {
+				const removed = await this.removeTopic(sessionData.topic, 'Invalid session');
+				if (!removed) this.quarantineTopics([sessionData.topic]);
+				throw new Error(
+					'The wallet did not grant transaction signing (algo_signTxn); connection refused'
+				);
 			}
 
 			this.session = sessionData as WCSession;
