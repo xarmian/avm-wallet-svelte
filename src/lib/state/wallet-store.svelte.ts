@@ -177,9 +177,10 @@ export function createWalletStore(scopeId = 'default') {
 				a.walletId === walletId && (!address || a.address === address);
 			const toRemove = accounts.filter(isRemoved);
 
-			// The token is stored per address, so keep it while another entry has the address
+			// The token is stored per address, so keep it while another entry that can sign in has
+			// the address. A watch entry cannot: it has no sign-in status and no way to sign out.
 			const removeUnusedToken = ({ address }: ConnectedAccount) => {
-				if (!accounts.some((a) => a.address === address && !isRemoved(a))) {
+				if (!accounts.some((a) => a.address === address && !a.isWatch && !isRemoved(a))) {
 					Cookies.remove(`${TOKEN_PREFIX}${address}`);
 				}
 			};

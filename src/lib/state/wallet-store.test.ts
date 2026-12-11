@@ -101,13 +101,23 @@ it('removes only the tokens of addresses no other wallet has when a whole wallet
 	expect(store.getToken('B')).toBeUndefined();
 });
 
-it('keeps the token while a watch entry has the address', () => {
-	const scope = 'token-watch';
+it('removes the token when only a watch entry is left with the address', () => {
+	const scope = 'token-watch-left';
 	const store = createWalletStore(scope);
 	store.addAccounts([account('A'), { ...account('A', 'watch'), isWatch: true }]);
 	seedToken(scope, 'A', 'token-a');
 	expect(store.getToken('A')).toBe('token-a');
 	store.removeAccount('pera', 'A');
+	expect(store.getToken('A')).toBeUndefined();
+});
+
+it('keeps the token when a watch entry is removed and a wallet still has the address', () => {
+	const scope = 'token-watch-removed';
+	const store = createWalletStore(scope);
+	store.addAccounts([account('A'), { ...account('A', 'watch'), isWatch: true }]);
+	seedToken(scope, 'A', 'token-a');
+	expect(store.getToken('A')).toBe('token-a');
+	store.removeAccount('watch', 'A');
 	expect(store.getToken('A')).toBe('token-a');
 });
 
