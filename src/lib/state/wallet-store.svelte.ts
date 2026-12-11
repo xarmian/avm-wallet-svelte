@@ -173,23 +173,26 @@ export function createWalletStore(scopeId = 'default') {
 		 * Remove accounts from the store.
 		 */
 		removeAccount(walletId: WalletId, address?: string): void {
-			const toRemove = accounts.filter(
-				(a) => a.walletId === walletId && (!address || a.address === address)
-			);
-
-			const remaining = accounts.filter(
-				(a) => !(a.walletId === walletId && (!address || a.address === address))
-			);
+			const isRemoved = (a: ConnectedAccount) =>
+				a.walletId === walletId && (!address || a.address === address);
+			const toRemove = accounts.filter(isRemoved);
 
 			// The token is stored per address, so keep it while another entry has the address
-			toRemove.forEach((a) => {
-				if (!remaining.some((r) => r.address === a.address)) {
-					Cookies.remove(`${TOKEN_PREFIX}${a.address}`);
+			const removeUnusedToken = ({ address }: ConnectedAccount) => {
+				if (!accounts.some((a) => a.address === address && !isRemoved(a))) {
+					Cookies.remove(`${TOKEN_PREFIX}${address}`);
 				}
+			};
+
+			toRemove.forEach((a) => {
+				removeUnusedToken(a);
 				onAccountRemoved?.(a);
 			});
 
-			accounts = remaining;
+			accounts = accounts.filter((a) => !isRemoved(a));
+
+			// A handler may have removed the last other entry with the address
+			toRemove.forEach(removeUnusedToken);
 
 			// Update selection if needed
 			if (

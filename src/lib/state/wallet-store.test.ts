@@ -120,3 +120,25 @@ it('removes the token on logout even when another wallet has the address', () =>
 	store.logout('pera', 'A');
 	expect(store.getToken('A')).toBeUndefined();
 });
+
+it('keeps an account that a remove handler adds', () => {
+	const store = createWalletStore('remove-handler-add');
+	store.addAccounts([account('A')]);
+	store.onRemove(() => store.addAccounts([account('B', 'defly')]));
+	store.removeAccount('pera', 'A');
+	expect(store.accounts).toEqual([account('B', 'defly')]);
+});
+
+it('removes the token when a remove handler removes the other wallet with the address', () => {
+	const scope = 'token-handler';
+	const store = createWalletStore(scope);
+	store.addAccounts([account('A'), account('A', 'defly')]);
+	seedToken(scope, 'A', 'token-a');
+	expect(store.getToken('A')).toBe('token-a');
+	store.onRemove((removed) => {
+		if (removed.walletId === 'pera') store.removeAccount('defly', 'A');
+	});
+	store.removeAccount('pera', 'A');
+	expect(store.accounts).toEqual([]);
+	expect(store.getToken('A')).toBeUndefined();
+});
