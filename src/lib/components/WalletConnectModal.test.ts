@@ -48,3 +48,14 @@ it('shows no Open button while the modal is closed', async () => {
 	const { view } = setup();
 	expect(view.queryByRole('button', { name: 'Open in wallet' })).toBeNull();
 });
+
+it('explains how to connect from another device or this one', async () => {
+	const { scope, view } = setup();
+	scope.uiStore.showWalletConnectModal(URI, 'Voi Wallet');
+	await tick();
+
+	const instructions = view.container.querySelector('.avm-wc-modal-instructions');
+	expect(instructions?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+		'Scan this QR code with your mobile wallet. If your wallet app is on this device, open it there instead, or copy the connection link.'
+	);
+});

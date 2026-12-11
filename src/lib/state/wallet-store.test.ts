@@ -1,4 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
+import Cookies from 'js-cookie';
 import { createWalletStore } from './wallet-store.svelte.js';
 import type { ConnectedAccount } from './types.js';
 
@@ -11,7 +12,13 @@ const account = (
 	authenticated: false,
 	isWatch: false
 });
-beforeEach(() => localStorage.clear());
+// setAuthenticated writes a Secure cookie, which jsdom refuses on http.
+const seedToken = (scope: string, address: string, token: string) =>
+	Cookies.set(`avm-wallet-token-${scope}-${address}`, token);
+beforeEach(() => {
+	localStorage.clear();
+	Object.keys(Cookies.get()).forEach((name) => Cookies.remove(name));
+});
 
 it('only auto-selects when nothing is selected and preserves a user selection on add', () => {
 	const store = createWalletStore('selection-add');
@@ -67,4 +74,81 @@ it('falls back to the first remaining account, then null, when the selected pair
 	expect(store.selectedAccount).toEqual(a);
 	store.removeAccount('pera', 'A');
 	expect(store.selectedAccount).toBeNull();
+});
+
+it('keeps the token until the last wallet with the address is removed', () => {
+	const scope = 'token-shared';
+	const store = createWalletStore(scope);
+	store.addAccounts([account('A'), account('A', 'defly')]);
+	seedToken(scope, 'A', 'token-a');
+	expect(store.getToken('A')).toBe('token-a');
+	store.removeAccount('pera', 'A');
+	expect(store.getToken('A')).toBe('token-a');
+	store.removeAccount('defly', 'A');
+	expect(store.getToken('A')).toBeUndefined();
+});
+
+it('removes only the tokens of addresses no other wallet has when a whole wallet is removed', () => {
+	const scope = 'token-wallet';
+	const store = createWalletStore(scope);
+	store.addAccounts([account('A'), account('B'), account('A', 'defly')]);
+	seedToken(scope, 'A', 'token-a');
+	seedToken(scope, 'B', 'token-b');
+	expect(store.getToken('A')).toBe('token-a');
+	expect(store.getToken('B')).toBe('token-b');
+	store.removeAccount('pera');
+	expect(store.getToken('A')).toBe('token-a');
+	expect(store.getToken('B')).toBeUndefined();
+});
+
+it('removes the token when only a watch entry is left with the address', () => {
+	const scope = 'token-watch-left';
+	const store = createWalletStore(scope);
+	store.addAccounts([account('A'), { ...account('A', 'watch'), isWatch: true }]);
+	seedToken(scope, 'A', 'token-a');
+	expect(store.getToken('A')).toBe('token-a');
+	store.removeAccount('pera', 'A');
+	expect(store.getToken('A')).toBeUndefined();
+});
+
+it('keeps the token when a watch entry is removed and a wallet still has the address', () => {
+	const scope = 'token-watch-removed';
+	const store = createWalletStore(scope);
+	store.addAccounts([account('A'), { ...account('A', 'watch'), isWatch: true }]);
+	seedToken(scope, 'A', 'token-a');
+	expect(store.getToken('A')).toBe('token-a');
+	store.removeAccount('watch', 'A');
+	expect(store.getToken('A')).toBe('token-a');
+});
+
+it('removes the token on logout even when another wallet has the address', () => {
+	const scope = 'token-logout';
+	const store = createWalletStore(scope);
+	store.addAccounts([account('A'), account('A', 'defly')]);
+	seedToken(scope, 'A', 'token-a');
+	expect(store.getToken('A')).toBe('token-a');
+	store.logout('pera', 'A');
+	expect(store.getToken('A')).toBeUndefined();
+});
+
+it('keeps an account that a remove handler adds', () => {
+	const store = createWalletStore('remove-handler-add');
+	store.addAccounts([account('A')]);
+	store.onRemove(() => store.addAccounts([account('B', 'defly')]));
+	store.removeAccount('pera', 'A');
+	expect(store.accounts).toEqual([account('B', 'defly')]);
+});
+
+it('removes the token when a remove handler removes the other wallet with the address', () => {
+	const scope = 'token-handler';
+	const store = createWalletStore(scope);
+	store.addAccounts([account('A'), account('A', 'defly')]);
+	seedToken(scope, 'A', 'token-a');
+	expect(store.getToken('A')).toBe('token-a');
+	store.onRemove((removed) => {
+		if (removed.walletId === 'pera') store.removeAccount('defly', 'A');
+	});
+	store.removeAccount('pera', 'A');
+	expect(store.accounts).toEqual([]);
+	expect(store.getToken('A')).toBeUndefined();
 });
