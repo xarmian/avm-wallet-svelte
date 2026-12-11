@@ -177,15 +177,19 @@ export function createWalletStore(scopeId = 'default') {
 				(a) => a.walletId === walletId && (!address || a.address === address)
 			);
 
-			// Remove auth tokens
+			const remaining = accounts.filter(
+				(a) => !(a.walletId === walletId && (!address || a.address === address))
+			);
+
+			// The token is stored per address, so keep it while another entry has the address
 			toRemove.forEach((a) => {
-				Cookies.remove(`${TOKEN_PREFIX}${a.address}`);
+				if (!remaining.some((r) => r.address === a.address)) {
+					Cookies.remove(`${TOKEN_PREFIX}${a.address}`);
+				}
 				onAccountRemoved?.(a);
 			});
 
-			accounts = accounts.filter(
-				(a) => !(a.walletId === walletId && (!address || a.address === address))
-			);
+			accounts = remaining;
 
 			// Update selection if needed
 			if (
