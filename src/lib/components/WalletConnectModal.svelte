@@ -92,8 +92,8 @@
 				</div>
 
 				<p class="avm-wc-modal-instructions">
-					Scan this QR code with your mobile wallet, open it in your wallet app on this device, or
-					copy the connection link.
+					Scan this QR code with your mobile wallet. If your wallet app is on this device, open it
+					there instead, or copy the connection link.
 				</p>
 
 				<button
