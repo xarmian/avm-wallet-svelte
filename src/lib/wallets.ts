@@ -619,8 +619,8 @@ export const verifyToken = async (wallet: string, token: string): Promise<boolea
     // their own valid token and log into any account!
     from === wallet
   ) {
-    // verify signature and return if it succeeds
-    const verified = ed.verify(signature, toCheck.bytesToSign(), toCheck.from.publicKey);
+    // Strict verification refuses small-order public keys.
+    const verified = ed.verify(signature, toCheck.bytesToSign(), toCheck.from.publicKey, { zip215: false });
     if (verified) return true;
   }
   return false;
@@ -633,8 +633,8 @@ export async function verifySignature(signedTxn: Uint8Array): Promise<boolean> {
   // convert decodedTxn.txn to a Uint8Array
   const txnBytes = decodedTxn.txn.bytesToSign();
 
-  // Verify the signature
-  const isValidSignature = ed.verify(decodedTxn.sig, txnBytes, decodedTxn.txn.from.publicKey);
+  // Strict verification refuses small-order public keys.
+  const isValidSignature = ed.verify(decodedTxn.sig, txnBytes, decodedTxn.txn.from.publicKey, { zip215: false });
   return isValidSignature;
 }
 
