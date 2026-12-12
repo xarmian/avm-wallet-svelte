@@ -53,7 +53,10 @@ export const verifyToken = async (wallet: string, token: string): Promise<boolea
 		if (!signature) {
 			return false;
 		}
-		const verified = ed.verify(signature, toCheck.bytesToSign(), toCheck.sender.publicKey);
+		// Strict (RFC 8032) verification refuses small-order public keys.
+		const verified = ed.verify(signature, toCheck.bytesToSign(), toCheck.sender.publicKey, {
+			zip215: false
+		});
 		if (verified) return true;
 	}
 	return false;
