@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
+import * as ed from '@noble/ed25519';
 import { verifyToken } from './verify.js';
 
 const owner = algosdk.generateAccount();
@@ -10,15 +11,8 @@ const now = Date.UTC(2026, 0, 1);
 const day90 = 90 * 24 * 60 * 60 * 1000;
 const consoleMethods = ['log', 'info', 'warn', 'error', 'debug'] as const;
 
-function token({
-	receiver = address,
-	firstValid = 10,
-	lastValid = 10,
-	prefix = 'avm-wallet-auth',
-	expiry = now + day90,
-	note,
-	key = owner.sk
-}: {
+type TokenOptions = {
+	sender?: string;
 	receiver?: string;
 	firstValid?: number;
 	lastValid?: number;
@@ -26,9 +20,20 @@ function token({
 	expiry?: number;
 	note?: string;
 	key?: Uint8Array;
-} = {}) {
-	const txn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-		sender: address,
+	sig?: Uint8Array;
+};
+
+function authTxn({
+	sender = address,
+	receiver = sender,
+	firstValid = 10,
+	lastValid = 10,
+	prefix = 'avm-wallet-auth',
+	expiry = now + day90,
+	note
+}: TokenOptions = {}) {
+	return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+		sender,
 		receiver,
 		amount: 0,
 		suggestedParams: {
@@ -42,7 +47,24 @@ function token({
 		},
 		note: Uint8Array.from(new TextEncoder().encode(note ?? `${prefix} ${expiry}`))
 	});
-	return Buffer.from(txn.signTxn(key)).toString('base64');
+}
+
+function token(options: TokenOptions = {}) {
+	const txn = authTxn(options);
+	if (!options.sig) {
+		return Buffer.from(txn.signTxn(options.key ?? owner.sk)).toString('base64');
+	}
+	// Encode the signature field raw: the SignedTransaction schema omits a byte array that is
+	// all zeros, which would drop the signature this test means to attach.
+	const encoded = algosdk.msgpackRawEncode({
+		txn: txn.getEncodingSchema().prepareMsgpack(txn.toEncodingData()),
+		sig: options.sig
+	});
+	const decoded = algosdk.decodeSignedTransaction(encoded);
+	if (!decoded.sig || Buffer.compare(Buffer.from(decoded.sig), Buffer.from(options.sig)) !== 0) {
+		throw new Error('signature did not round-trip through the encoding');
+	}
+	return Buffer.from(encoded).toString('base64');
 }
 
 beforeEach(() => {
@@ -111,4 +133,44 @@ describe('verifyToken', () => {
 			await expect(verifyToken(address, garbage)).rejects.toThrow();
 		}
 	);
+});
+
+const smallOrderKeys = [
+	'0100000000000000000000000000000000000000000000000000000000000000',
+	'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+	'0000000000000000000000000000000000000000000000000000000000000000',
+	'0000000000000000000000000000000000000000000000000000000000000080',
+	'26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+	'26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85',
+	'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+	'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa'
+].map((hex) => Uint8Array.from(Buffer.from(hex, 'hex')));
+
+// A 64-byte signature with R set to the given point and S set to zero.
+const constantSig = (r: Uint8Array) => {
+	const sig = new Uint8Array(64);
+	sig.set(r, 0);
+	return sig;
+};
+
+describe('verifyToken with small-order public keys', () => {
+	it.each(smallOrderKeys.map((key) => [Buffer.from(key).toString('hex'), key] as const))(
+		'rejects a constant signature for key %s',
+		async (_hex, key) => {
+			const sender = algosdk.encodeAddress(key);
+			for (const r of smallOrderKeys) {
+				await expect(verifyToken(sender, token({ sender, sig: constantSig(r) }))).resolves.toBe(
+					false
+				);
+			}
+		}
+	);
+	it('uses signatures that default verification would accept', () => {
+		const key = new Uint8Array(32);
+		const txn = authTxn({ sender: algosdk.encodeAddress(key) });
+		const accepted = smallOrderKeys.filter((r) =>
+			ed.verify(constantSig(r), txn.bytesToSign(), key)
+		);
+		expect(accepted.length).toBeGreaterThan(0);
+	});
 });
