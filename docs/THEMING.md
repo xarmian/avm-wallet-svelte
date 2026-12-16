@@ -191,10 +191,12 @@ When customizing a primary color, check `--avm-color-on-primary` against all thr
 primary states as well as primary text against the panel background. Dark primary
 is intentionally lighter for text on dark panels, so its button text is dark.
 
-This is not a claim that every default pair meets AA. Existing muted text, success
-and error text, and some UI indicators/borders fall below their applicable thresholds.
-The explicit `knownBelowAA` list in `src/lib/styles/contrast.test.ts` records each
-pair and measured ratio; the guard covers component foregrounds, inherited hover
+Default text colors, including tertiary, success and error text, meet 4.5:1 on
+every surface the components draw them on, and borders that mark a control meet 3:1.
+Only decorative borders (section dividers, panel edges, the spinner track, and
+borders of buttons that carry a text label) fall below 3:1. The explicit
+`knownBelowAA` list in `src/lib/styles/contrast.test.ts` records each of those
+pairs with its measured ratio and reason; the guard covers component foregrounds, inherited hover
 and selected surfaces, and alpha-composited backgrounds. Disabled controls are
 exempt under WCAG and are not audited with their disabled opacity.
 See [WCAG 2.2 contrast requirements](https://www.w3.org/TR/WCAG22/#contrast-minimum).
