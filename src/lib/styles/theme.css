@@ -23,9 +23,9 @@
 	--avm-color-secondary-hover: 82 82 82; /* neutral-600 */
 
 	/* Status colors */
-	--avm-color-success: 34 197 94; /* green-500 */
+	--avm-color-success: 21 123 59; /* green, 4.5:1 as text */
 	--avm-color-warning: 234 179 8; /* yellow-500 */
-	--avm-color-error: 239 68 68; /* red-500 */
+	--avm-color-error: 213 18 18; /* red, 4.5:1 as text and on its 10% tint */
 	--avm-color-info: 59 130 246; /* blue-500 */
 
 	/* ==================== Backgrounds ==================== */
@@ -41,8 +41,8 @@
 	/* ==================== Text ==================== */
 
 	--avm-text-primary: 23 23 23; /* neutral-900 */
-	--avm-text-secondary: 115 115 115; /* neutral-500 */
-	--avm-text-tertiary: 163 163 163; /* neutral-400 */
+	--avm-text-secondary: 107 107 107; /* neutral, 4.5:1 on hover and primary tints */
+	--avm-text-tertiary: 107 107 107; /* neutral, 4.5:1 on hover and primary tints */
 	--avm-text-inverse: 255 255 255; /* white */
 	--avm-text-muted: 115 115 115; /* neutral-500 */
 
@@ -162,7 +162,7 @@
 
 	--avm-text-primary: 250 250 250; /* neutral-50 */
 	--avm-text-secondary: 163 163 163; /* neutral-400 */
-	--avm-text-tertiary: 115 115 115; /* neutral-500 */
+	--avm-text-tertiary: 142 142 142; /* neutral, 4.5:1 on hover and primary tints */
 	--avm-text-muted: 115 115 115; /* neutral-500 */
 
 	--avm-border-color: 64 64 64; /* neutral-700 */

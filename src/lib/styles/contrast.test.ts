@@ -126,46 +126,27 @@ for (const background of ['color-primary', 'color-primary-hover', 'color-primary
 add('color-primary', 'bg-primary', 4.5, 'primary as text');
 add('color-primary', 'bg-primary', 3, 'primary as border');
 
-// Existing issues outside primary-filled buttons. Each entry is a measured ratio,
-// not a blanket exemption: new failures and any further reduction fail the guard.
+// Only decorative borders belong here. All text and borders that identify controls
+// must meet their contrast minimums.
 const knownBelowAA: Record<string, number> = {
+	// Header and footer dividers and the .avm-wallet__dropdown edge only separate sections.
+	// Labels and fills identify .avm-wallet__trigger and .avm-wc-modal-copy without their borders.
+	// The colored arc of .avm-auth-modal-spinner shows progress without the track.
 	'light border-color / bg-primary [UI]': 1.26,
-	'light border-color / bg-hover [UI]': 1.16,
-	'light border-color / color-primary@0.08 [UI]': 1.13,
-	'light border-color / color-primary@0.12 [UI]': 1.07,
-	'light text-tertiary / bg-primary [text]': 2.52,
-	'light text-tertiary / bg-hover [text]': 2.31,
-	'light text-tertiary / color-primary@0.08 [text]': 2.26,
-	'light text-tertiary / color-primary@0.12 [text]': 2.13,
-	'light color-success / bg-primary [text]': 2.28,
-	'light color-success / bg-hover [text]': 2.09,
-	'light color-success / color-primary@0.08 [text]': 2.04,
-	'light color-success / color-primary@0.12 [text]': 1.93,
-	'light text-secondary / bg-hover [text]': 4.35,
-	'light text-secondary / color-primary@0.08 [text]': 4.25,
-	'light text-secondary / color-primary@0.12 [text]': 4.01,
-	'light color-error / color-error@0.1 [text]': 3.3,
-	'light border-color / bg-secondary [UI]': 1.21,
-	'light color-error / bg-primary [text]': 3.76,
-	'light color-error / bg-hover [text]': 3.45,
-	'light text-tertiary / bg-primary [UI]': 2.52,
-	'light text-tertiary / bg-hover [UI]': 2.31,
 	'dark border-color / bg-primary [UI]': 1.73,
-	'dark border-color / bg-hover [UI]': 1.46,
-	'dark border-color / color-primary@0.08 [UI]': 1.54,
-	'dark border-color / color-primary@0.12 [UI]': 1.44,
-	'dark text-tertiary / bg-primary [text]': 3.78,
-	'dark text-tertiary / bg-hover [text]': 3.19,
-	'dark text-tertiary / color-primary@0.08 [text]': 3.36,
-	'dark text-tertiary / color-primary@0.12 [text]': 3.14,
+	// The label and secondary fill identify .avm-wc-modal-copy without its border.
+	'light border-color / bg-secondary [UI]': 1.21,
 	'dark border-color / bg-secondary [UI]': 1.46
 };
 
+const measuredKeys = new Set<string>();
 for (const [mode, tokens] of Object.entries(themes)) {
 	for (const [id, pair] of cases) {
-		it(`${mode} ${id} (${pair.sources.join('; ')})`, () => {
+		const key = `${mode} ${id}`;
+		measuredKeys.add(key);
+		it(`${key} (${pair.sources.join('; ')})`, () => {
 			const ratio = contrast(paint(pair.foreground, tokens), paint(pair.background, tokens));
-			const known = knownBelowAA[`${mode} ${id}`];
+			const known = knownBelowAA[key];
 			if (known !== undefined) {
 				expect(ratio).toBeLessThan(pair.minimum);
 				expect(Number(ratio.toFixed(2))).toBe(known);
@@ -175,6 +156,10 @@ for (const [mode, tokens] of Object.entries(themes)) {
 		});
 	}
 }
+
+it('measures every pair in knownBelowAA', () => {
+	expect(Object.keys(knownBelowAA).filter((key) => !measuredKeys.has(key))).toEqual([]);
+});
 
 it('keeps primary controls bound to the on-primary token', () => {
 	for (const [file, selector] of [

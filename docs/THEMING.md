@@ -72,9 +72,9 @@ for existing themes.
 
 | Property              | Default                  | Description    |
 | --------------------- | ------------------------ | -------------- |
-| `--avm-color-success` | `34 197 94` (green-500)  | Success states |
+| `--avm-color-success` | `21 123 59` (green)      | Success states |
 | `--avm-color-warning` | `234 179 8` (yellow-500) | Warning states |
-| `--avm-color-error`   | `239 68 68` (red-500)    | Error states   |
+| `--avm-color-error`   | `213 18 18` (red)        | Error states   |
 | `--avm-color-info`    | `59 130 246` (blue-500)  | Info states    |
 
 ### Backgrounds
@@ -94,8 +94,8 @@ for existing themes.
 | Property               | Default (Light)          | Description              |
 | ---------------------- | ------------------------ | ------------------------ |
 | `--avm-text-primary`   | `17 24 39` (gray-900)    | Primary text             |
-| `--avm-text-secondary` | `75 85 99` (gray-600)    | Secondary text           |
-| `--avm-text-tertiary`  | `156 163 175` (gray-400) | Tertiary/muted text      |
+| `--avm-text-secondary` | `107 107 107` (mid gray) | Secondary text           |
+| `--avm-text-tertiary`  | `107 107 107` (mid gray) | Tertiary/muted text      |
 | `--avm-text-inverse`   | `255 255 255` (white)    | Text on dark backgrounds |
 
 ### Borders
@@ -179,6 +179,7 @@ The theme includes built-in dark mode support. Add the `dark` class or `data-the
 | `--avm-bg-primary`    | `17 24 39` (gray-900)   |
 | `--avm-bg-secondary`  | `31 41 55` (gray-800)   |
 | `--avm-text-primary`  | `249 250 251` (gray-50) |
+| `--avm-text-tertiary` | `142 142 142` (neutral) |
 | `--avm-border-color`  | `75 85 99` (gray-600)   |
 
 ## Contrast
@@ -190,10 +191,12 @@ When customizing a primary color, check `--avm-color-on-primary` against all thr
 primary states as well as primary text against the panel background. Dark primary
 is intentionally lighter for text on dark panels, so its button text is dark.
 
-This is not a claim that every default pair meets AA. Existing muted text, success
-and error text, and some UI indicators/borders fall below their applicable thresholds.
-The explicit `knownBelowAA` list in `src/lib/styles/contrast.test.ts` records each
-pair and measured ratio; the guard covers component foregrounds, inherited hover
+Default text colors, including tertiary, success and error text, meet 4.5:1 on
+every surface the components draw them on, and borders that mark a control meet 3:1.
+Only decorative borders (section dividers, panel edges, the spinner track, and
+borders of buttons that carry a text label) fall below 3:1. The explicit
+`knownBelowAA` list in `src/lib/styles/contrast.test.ts` records each of those
+pairs with its measured ratio and reason; the guard covers component foregrounds, inherited hover
 and selected surfaces, and alpha-composited backgrounds. Disabled controls are
 exempt under WCAG and are not audited with their disabled opacity.
 See [WCAG 2.2 contrast requirements](https://www.w3.org/TR/WCAG22/#contrast-minimum).
