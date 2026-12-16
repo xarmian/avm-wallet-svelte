@@ -151,7 +151,7 @@
 		justify-content: center;
 		width: 16px;
 		height: 16px;
-		border: 1.5px solid rgb(var(--avm-border-color));
+		border: 1.5px solid rgb(var(--avm-color-secondary));
 		border-radius: 50%;
 		flex-shrink: 0;
 		transition: all var(--avm-transition-fast);
