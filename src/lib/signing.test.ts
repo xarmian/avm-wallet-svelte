@@ -671,6 +671,10 @@ describe('classifies a rejected second send', () => {
 		['network error', new TypeError('fetch failed')],
 		['HTTP 503', new AlgodHTTPError(503, 'overspend')],
 		['already in ledger', new AlgodHTTPError(400, 'transaction already in ledger')],
+		[
+			'logic rejection but already in ledger',
+			new AlgodHTTPError(400, 'logic eval error: transaction already in ledger')
+		],
 		['unrecognised message', new AlgodHTTPError(400, 'request could not be processed')],
 		['rejection and already known', new AlgodHTTPError(400, 'overspend: already in ledger')],
 		['non-Error string', 'Node refused submission'],
@@ -691,6 +695,13 @@ describe('classifies a rejected second send', () => {
 		await checkFailure(new AlgodHTTPError(status, 'overspend'), 'submitted-unconfirmed');
 	});
 
+	it('keeps an HTTP 503 logic error submitted-unconfirmed', async () => {
+		await checkFailure(
+			new AlgodHTTPError(503, 'logic eval error: assert failed'),
+			'submitted-unconfirmed'
+		);
+	});
+
 	it.each([
 		'overspend (account X, data {...})',
 		'bad signature',
@@ -700,7 +711,12 @@ describe('classifies a rejected second send', () => {
 		'txn dead',
 		'outside of valid rounds',
 		'fee below min',
-		'fee too small'
+		'fee too small',
+		'TransactionPool.Remember: transaction ABC123: logic eval error: assert failed pc=123. Details: app=1001, pc=123, opcodes=intc_0; ==; assert',
+		'TransactionPool.Remember: transaction ABC123: logic eval error: err opcode executed. Details: app=1001, pc=7',
+		'TransactionPool.Remember: transaction ABC123: transaction rejected by ApprovalProgram',
+		'rejected by logic err=assert failed pc=12',
+		'LOGIC EVAL ERROR: assert failed'
 	])('records an algod HTTP 400 transaction rejection as not-sent: %s', async (message) => {
 		await checkFailure(new AlgodHTTPError(400, message), 'not-sent');
 	});
