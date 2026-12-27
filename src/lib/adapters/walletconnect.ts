@@ -18,8 +18,8 @@ interface WCSession {
 	};
 }
 import algosdk from 'algosdk';
-import { Buffer } from 'buffer';
 import { BROWSER } from 'esm-env';
+import { decodeBase64, encodeBase64 } from '../base64.js';
 import type {
 	WalletAdapter,
 	WalletAdapterConfig,
@@ -916,7 +916,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 		// Prepare transactions for signing
 		const txnsToSign = transactions.flat().map((txn) => ({
-			txn: Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString('base64'),
+			txn: encodeBase64(algosdk.encodeUnsignedTransaction(txn)),
 			message: 'Transaction to sign'
 		}));
 
@@ -934,9 +934,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 		});
 
 		// Convert results to Uint8Array
-		return result.map((signedTxn) =>
-			signedTxn ? new Uint8Array(Buffer.from(signedTxn, 'base64')) : new Uint8Array(0)
-		);
+		return result.map((signedTxn) => (signedTxn ? decodeBase64(signedTxn) : new Uint8Array(0)));
 	}
 
 	async signAndSendTransactions(
@@ -1018,7 +1016,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			throw new Error('Failed to sign authentication transaction');
 		}
 
-		return Buffer.from(signed[0]).toString('base64');
+		return encodeBase64(signed[0]);
 	}
 
 	/**

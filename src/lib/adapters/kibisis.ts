@@ -1,6 +1,6 @@
 import type { Transaction } from 'algosdk';
 import { BROWSER } from 'esm-env';
-import { Buffer } from 'buffer';
+import { decodeBase64, encodeBase64 } from '../base64.js';
 import { BaseWalletAdapter } from './base.js';
 import type { WalletAccount, SigningOptions } from './types.js';
 import kibisisIcon from '../icons/kibisis_icon.svg';
@@ -130,19 +130,19 @@ export class KibisisWalletAdapter extends BaseWalletAdapter {
 					return;
 				}
 
-				const signedTxnBytes = result.stxns.map((stxn) => {
-					if (stxn) {
-						return new Uint8Array(Buffer.from(stxn, 'base64'));
-					}
-					return new Uint8Array(0);
-				});
-
-				resolve(signedTxnBytes);
+				try {
+					const signedTxnBytes = result.stxns.map((stxn) =>
+						stxn ? decodeBase64(stxn) : new Uint8Array(0)
+					);
+					resolve(signedTxnBytes);
+				} catch (error) {
+					reject(error);
+				}
 			});
 
 			// Flatten transaction groups and encode as base64
 			const txns = transactions.flat().map((txn) => ({
-				txn: Buffer.from(txn.toByte()).toString('base64')
+				txn: encodeBase64(txn.toByte())
 			}));
 
 			this.client.signTransactions({

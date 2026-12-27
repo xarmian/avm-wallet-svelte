@@ -1,7 +1,7 @@
 import algosdk from 'algosdk';
-import { Buffer } from 'buffer';
 import * as ed from '@noble/ed25519';
 import { sha512 } from '@noble/hashes/sha512';
+import { decodeBase64 } from './base64.js';
 ed.etc.sha512Sync = (...m) => sha512(ed.etc.concatBytes(...m));
 
 export const verifyToken = async (wallet: string, token: string): Promise<boolean> => {
@@ -9,7 +9,7 @@ export const verifyToken = async (wallet: string, token: string): Promise<boolea
 	const minutes30 = 30 * 60 * 1000;
 
 	//converting the base64 encoded tx back to binary data
-	const decodeToken = new Uint8Array(Buffer.from(token, 'base64'));
+	const decodeToken = decodeBase64(token);
 
 	//getting a SignedTransaction object from the array buffer
 	const decodedTx = algosdk.decodeSignedTransaction(decodeToken);
