@@ -658,6 +658,20 @@ describe('WalletConnectAdapter restored sessions', () => {
 		expect(localStorage.getItem('wc-session-topic-voiwallet')).toBeNull();
 	});
 
+	it('accepts signed transactions returned as bytes instead of base64', async () => {
+		localStorage.setItem('wc-session-owner-voiwallet', 'voiwallet');
+		const client = fakeClient([session('only', 1000)]);
+		const adapter = await adapterOn(client);
+		const signed = payment().signTxn(account.sk);
+		// What a byte array and a Buffer look like after JSON
+		const replies = [Array.from(signed), { type: 'Buffer', data: Array.from(signed) }];
+		client.request.mockResolvedValueOnce(replies as unknown as string[]);
+		await expect(adapter.signTransactions([[payment(), payment()]])).resolves.toEqual([
+			signed,
+			signed
+		]);
+	});
+
 	it('propagates a client request rejection from signTransactions', async () => {
 		localStorage.setItem('wc-session-owner-voiwallet', 'voiwallet');
 		const client = fakeClient([session('only', 1000)]);
