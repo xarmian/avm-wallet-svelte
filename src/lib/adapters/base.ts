@@ -1,4 +1,5 @@
 import algosdk from 'algosdk';
+import { encodeBase64 } from '../base64.js';
 import type {
 	WalletAdapter,
 	WalletAdapterConfig,
@@ -147,7 +148,7 @@ export abstract class BaseWalletAdapter implements WalletAdapter {
 		}
 
 		// Return base64 encoded signed transaction
-		return Buffer.from(signed[0]).toString('base64');
+		return encodeBase64(signed[0]);
 	}
 
 	/**

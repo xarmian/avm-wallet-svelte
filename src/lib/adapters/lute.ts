@@ -1,6 +1,6 @@
 import type { Transaction } from 'algosdk';
 import { BROWSER } from 'esm-env';
-import { Buffer } from 'buffer';
+import { encodeBase64 } from '../base64.js';
 import { BaseWalletAdapter } from './base.js';
 import type { WalletAccount, SigningOptions } from './types.js';
 import luteIcon from '../icons/lute_icon.png';
@@ -93,7 +93,7 @@ export class LuteWalletAdapter extends BaseWalletAdapter {
 
 		// Flatten and encode transactions as base64
 		const txns = transactions.flat().map((txn) => ({
-			txn: Buffer.from(txn.toByte()).toString('base64')
+			txn: encodeBase64(txn.toByte())
 		}));
 
 		const result = await this.wallet.signTxns(txns);

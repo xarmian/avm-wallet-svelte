@@ -18,8 +18,8 @@ interface WCSession {
 	};
 }
 import algosdk from 'algosdk';
-import { Buffer } from 'buffer';
 import { BROWSER } from 'esm-env';
+import { decodeBase64, encodeBase64 } from '../base64.js';
 import type {
 	WalletAdapter,
 	WalletAdapterConfig,
@@ -230,6 +230,15 @@ export async function destroySharedProvider(): Promise<void> {
 		sharedProviderConfig = null;
 		sharedProviderInitPromise = null;
 	}
+}
+
+/** A signed transaction in a wallet's reply: base64, or bytes as JSON carries them. */
+type SignedEntry = string | number[] | { data: number[] } | null;
+
+function signedEntryBytes(entry: SignedEntry): Uint8Array {
+	if (!entry) return new Uint8Array(0);
+	if (typeof entry === 'string') return decodeBase64(entry);
+	return Uint8Array.from(Array.isArray(entry) ? entry : entry.data);
 }
 
 /**
@@ -916,7 +925,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 		// Prepare transactions for signing
 		const txnsToSign = transactions.flat().map((txn) => ({
-			txn: Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString('base64'),
+			txn: encodeBase64(algosdk.encodeUnsignedTransaction(txn)),
 			message: 'Transaction to sign'
 		}));
 
@@ -927,16 +936,14 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 		// Send on the adapter's own session. provider.request() would use the provider's
 		// session, which after a reload is the oldest stored session, not necessarily ours.
-		const result = await this.provider.client.request<(string | null)[]>({
+		const result = await this.provider.client.request<SignedEntry[]>({
 			topic: this.session.topic,
 			chainId: this.chainId!,
 			request: requestPayload
 		});
 
 		// Convert results to Uint8Array
-		return result.map((signedTxn) =>
-			signedTxn ? new Uint8Array(Buffer.from(signedTxn, 'base64')) : new Uint8Array(0)
-		);
+		return result.map(signedEntryBytes);
 	}
 
 	async signAndSendTransactions(
@@ -1018,7 +1025,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			throw new Error('Failed to sign authentication transaction');
 		}
 
-		return Buffer.from(signed[0]).toString('base64');
+		return encodeBase64(signed[0]);
 	}
 
 	/**

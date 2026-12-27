@@ -1,5 +1,6 @@
 import type { Algodv2, Indexer } from 'algosdk';
 import type { WalletConnectConfig } from '../adapters/types.js';
+import { encodeBase64 } from '../base64.js';
 
 /**
  * Create the provider store for managing Algorand network clients.
@@ -61,8 +62,7 @@ export function createProviderStore(scopeId = 'default') {
 				genesisId = `${genesis.network}-${genesis.id}`;
 
 				const params = await algod.getTransactionParams().do();
-				const hashBuffer = Buffer.from(params.genesisHash);
-				genesisHash = hashBuffer.toString('base64');
+				genesisHash = encodeBase64(params.genesisHash);
 
 				// Chain ID for WalletConnect: algorand:{first32chars of hash with / replaced by _}
 				chainId = `algorand:${genesisHash.substring(0, 32).replace(/\//g, '_')}`;
