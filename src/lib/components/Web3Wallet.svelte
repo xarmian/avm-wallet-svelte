@@ -276,6 +276,11 @@
 
 	function handleKeydown(event: KeyboardEvent) {
 		if (event.key === 'Escape') {
+			// The modal picker is hidden behind the WalletConnect dialog: close the dialog in view.
+			if (showList && displayMode === 'modal' && uiStore.wcModal.show) {
+				uiStore.closeWalletConnectModal();
+				return;
+			}
 			closeList();
 		}
 	}
@@ -369,10 +374,12 @@
 				{/if}
 			</div>
 		{:else}
-			<!-- Modal mode -->
+			<!-- Modal mode. Hidden, not unmounted, behind the WalletConnect dialog: the view inside
+			     finishes the pending connection and shows its error. -->
 			<!-- svelte-ignore a11y_interactive_supports_focus -->
 			<div
 				class="avm-wallet__backdrop"
+				style:display={uiStore.wcModal.show ? 'none' : undefined}
 				role="dialog"
 				aria-modal="true"
 				aria-label={accountMode === 'navigation' ? 'Your accounts' : 'Account selector'}

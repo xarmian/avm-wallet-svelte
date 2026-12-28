@@ -16,6 +16,8 @@
 		onSignIn?: () => void;
 		onSignOut?: () => void;
 		signingIn?: boolean;
+		/** Outcome of a sign-in that did not succeed, shown under the row. */
+		signInError?: { message: string; canceled: boolean } | null;
 	}
 
 	let {
@@ -27,7 +29,8 @@
 		onSelect,
 		onSignIn,
 		onSignOut,
-		signingIn = false
+		signingIn = false,
+		signInError = null
 	}: Props = $props();
 
 	// Get wallet info for the icon
@@ -108,6 +111,21 @@
 		</div>
 	{/if}
 </div>
+
+<!-- Outside the option, whose content screen readers flatten into its name. The status region is
+     always present because a polite region added together with its text is often not announced. -->
+{#if showSignInButton && !account.isWatch}
+	<div role="status">
+		{#if signInError?.canceled}
+			<div class="account-row-message">{signInError.message}</div>
+		{/if}
+	</div>
+	{#if signInError && !signInError.canceled}
+		<div role="alert" class="account-row-message account-row-message--error">
+			{signInError.message}
+		</div>
+	{/if}
+{/if}
 
 <style>
 	.account-row {
@@ -246,5 +264,20 @@
 	.account-row__action--signout:hover {
 		background-color: rgb(var(--avm-bg-hover));
 		color: rgb(var(--avm-text-primary));
+	}
+
+	/* Takes the picker's width without adding to it, so a long message wraps. */
+	.account-row-message {
+		box-sizing: border-box;
+		width: 0;
+		min-width: 100%;
+		padding: 0 var(--avm-spacing-sm) var(--avm-spacing-xs);
+		font-size: 11px;
+		color: rgb(var(--avm-text-secondary));
+		overflow-wrap: anywhere;
+	}
+
+	.account-row-message--error {
+		color: rgb(var(--avm-color-error));
 	}
 </style>
