@@ -276,6 +276,11 @@
 
 	function handleKeydown(event: KeyboardEvent) {
 		if (event.key === 'Escape') {
+			// The modal picker is hidden behind the WalletConnect dialog: close the dialog in view.
+			if (showList && displayMode === 'modal' && uiStore.wcModal.show) {
+				uiStore.closeWalletConnectModal();
+				return;
+			}
 			closeList();
 		}
 	}
