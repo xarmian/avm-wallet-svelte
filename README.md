@@ -25,6 +25,11 @@ Current wallets supported:
 - Lute - https://lute.app/
 - WalletConnect - https://walletconnect.com/
 
+Pera and Defly can be connected side by side, each with its own saved session. If your site also
+uses the Pera or Defly SDK directly on the same origin, note that connecting through the picker
+clears the SDK's shared `walletconnect` key in Local Storage. People who connected before this
+version keep their session, unless they had used both wallets; then they connect once more.
+
 ### Demo
 
 Example implementation can be seen here: https://nftnavigator.xyz/

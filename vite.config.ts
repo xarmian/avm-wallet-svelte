@@ -9,7 +9,9 @@ export default defineConfig({
 		environment: 'jsdom',
 		include: ['src/**/*.test.ts'],
 		setupFiles: ['src/test-setup.ts'],
-		// Run the provider through Vite so its dependencies resolve to their ESM builds.
-		server: { deps: { inline: ['@walletconnect/universal-provider'] } }
+		// Run the wallet SDKs through Vite so their dependencies resolve to their ESM builds.
+		server: {
+			deps: { inline: ['@perawallet/connect', '@blockshake/defly-connect', /@walletconnect/] }
+		}
 	}
 });
