@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import type { Algodv2 } from 'algosdk';
 import Web3Wallet from './Web3Wallet.svelte';
 import { createWalletScope, getScope, registerScope } from '../state/scope.svelte.js';
@@ -165,4 +166,25 @@ it('shows the WalletConnect modal in a scope after another wallet on it unmounts
 	first.unmount();
 	showUri('wc:after@2');
 	expect(uiState.wcModal).toEqual({ show: true, uri: 'wc:after@2', walletName: adapter.name });
+});
+
+it('hides the modal picker behind the WalletConnect dialog and restores it afterward', async () => {
+	const props = setup();
+	const { uiStore } = getScope(props.scope)!;
+	const view = render(Web3Wallet, { props: { ...props, displayMode: 'modal' } });
+	await fireEvent.click(view.getByRole('button', { name: /Select Account/ }));
+	await fireEvent.click(view.getByRole('button', { name: 'Add Account' }));
+	const back = view.getByRole('button', { name: 'Back to account selector' });
+
+	uiStore.showWalletConnectModal('wc:test@2', 'Voi Wallet');
+	await tick();
+	expect(view.getByRole('dialog', { name: /Connect to Voi Wallet/ })).toBeTruthy();
+	// Role queries skip anything that is not displayed.
+	expect(view.queryByRole('dialog', { name: 'Account selector' })).toBeNull();
+	expect(back.isConnected).toBe(true);
+
+	uiStore.closeWalletConnectModal();
+	await tick();
+	expect(view.getByRole('dialog', { name: 'Account selector' })).toBeTruthy();
+	expect(view.getByRole('button', { name: 'Back to account selector' })).toBe(back);
 });
