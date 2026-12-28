@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import type { Algodv2 } from 'algosdk';
 import Web3Wallet from './Web3Wallet.svelte';
 import { createWalletScope, getScope, registerScope } from '../state/scope.svelte.js';
+import { createWalletStore } from '../state/wallet-store.svelte.js';
 import { WalletConnectAdapter } from '../adapters/walletconnect.js';
 
 afterEach(() => {
@@ -187,4 +188,28 @@ it('hides the modal picker behind the WalletConnect dialog and restores it after
 	await tick();
 	expect(view.getByRole('dialog', { name: 'Account selector' })).toBeTruthy();
 	expect(view.getByRole('button', { name: 'Back to account selector' })).toBe(back);
+});
+
+it('leaves the saved accounts alone when it restores sessions this tab already lists', async () => {
+	const props = setup();
+	const { registry, walletStore } = getScope(props.scope)!;
+	const account = (address: string) => ({
+		address,
+		walletId: 'walletconnect' as const,
+		authenticated: false,
+		isWatch: false
+	});
+	walletStore.addAccounts([account('A'), account('B')]);
+	const otherTab = createWalletStore(props.scope);
+	otherTab.selectAccount(account('B'));
+	otherTab.removeAccount('walletconnect', 'A');
+
+	vi.mocked(registry.reconnectAll).mockResolvedValue(
+		new Map([['walletconnect', [{ address: 'A' }, { address: 'B' }]]])
+	);
+	render(Web3Wallet, { props });
+	await vi.waitFor(() => expect(walletStore.initialized).toBe(true));
+	const saved = createWalletStore(props.scope);
+	expect(saved.accounts.map((a) => a.address)).toEqual(['B']);
+	expect(saved.selectedAccount?.address).toBe('B');
 });

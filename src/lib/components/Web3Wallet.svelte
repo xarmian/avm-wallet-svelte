@@ -224,7 +224,16 @@
 					isWatch: walletId === 'watch',
 					networkId: providerStore.genesisId
 				}));
-				walletStore.addAccounts(connectedAccounts);
+				// Add only what this tab does not list yet. Adding also saves, and opening a page must not
+				// bring back an account that another tab removed.
+				walletStore.addAccounts(
+					connectedAccounts.filter(
+						(a) =>
+							!walletStore.accounts.some(
+								(known) => known.walletId === a.walletId && known.address === a.address
+							)
+					)
+				);
 			}
 
 			walletStore.setInitialized(true);
