@@ -14,12 +14,10 @@ export class DeflyWalletAdapter extends BaseWalletAdapter {
 	readonly icon = deflyIcon;
 	readonly supportsAuth = true;
 
-	private wallet: DeflyWalletConnect | null = null;
 	private session: MobileSession | null = null;
 
 	protected async onInitialize(): Promise<void> {
-		this.wallet = new DeflyWalletConnect();
-		this.session = new MobileSession(this.wallet, this.id, this.name);
+		this.session = new MobileSession(() => new DeflyWalletConnect(), this.id, this.name);
 	}
 
 	async connect(): Promise<WalletAccount[]> {

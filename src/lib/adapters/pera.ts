@@ -14,12 +14,10 @@ export class PeraWalletAdapter extends BaseWalletAdapter {
 	readonly icon = peraIcon;
 	readonly supportsAuth = true;
 
-	private wallet: PeraWalletConnect | null = null;
 	private session: MobileSession | null = null;
 
 	protected async onInitialize(): Promise<void> {
-		this.wallet = new PeraWalletConnect();
-		this.session = new MobileSession(this.wallet, this.id, this.name);
+		this.session = new MobileSession(() => new PeraWalletConnect(), this.id, this.name);
 	}
 
 	async connect(): Promise<WalletAccount[]> {

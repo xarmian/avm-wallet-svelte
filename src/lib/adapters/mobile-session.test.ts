@@ -67,7 +67,8 @@ const asked: string[] = [];
 const pause = (ms = 60) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const connectorOf = (adapter: Adapter) =>
-	(adapter as unknown as { wallet: { connector: WalletConnect | null } }).wallet.connector;
+	(adapter as unknown as { session: { sdk: { connector: WalletConnect | null } } }).session.sdk
+		.connector;
 
 async function load<T extends Adapter>(AdapterClass: new () => T): Promise<T> {
 	const adapter = new AdapterClass();
