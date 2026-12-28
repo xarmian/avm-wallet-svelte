@@ -152,3 +152,55 @@ it('removes the token when a remove handler removes the other wallet with the ad
 	expect(store.accounts).toEqual([]);
 	expect(store.getToken('A')).toBeUndefined();
 });
+
+it('keeps accounts another tab saved when this tab adds, selects or renames', () => {
+	const scope = 'tabs-keep';
+	const savedAddresses = () => createWalletStore(scope).accounts.map((a) => a.address);
+	const other = createWalletStore(scope);
+	other.addAccounts([account('A')]);
+	const stale = createWalletStore(scope);
+
+	other.addAccounts([account('B')]);
+	stale.addAccounts([account('C')]);
+	expect(savedAddresses()).toEqual(['A', 'B', 'C']);
+
+	other.addAccounts([account('D')]);
+	stale.selectAccount(account('C'));
+	expect(savedAddresses()).toEqual(['A', 'B', 'C', 'D']);
+	expect(createWalletStore(scope).selectedAccount).toEqual(account('C'));
+
+	other.addAccounts([account('E')]);
+	stale.updateAccountName('A', 'Alice');
+	expect(savedAddresses()).toEqual(['A', 'B', 'C', 'D', 'E']);
+	expect(createWalletStore(scope).accounts[0].name).toBe('Alice');
+});
+
+it('does not bring back an account another tab removed', () => {
+	const scope = 'tabs-removed';
+	const other = createWalletStore(scope);
+	other.addAccounts([account('A'), account('B')]);
+	const stale = createWalletStore(scope);
+
+	other.removeAccount('pera', 'B');
+	stale.selectAccount(account('B'));
+	expect(createWalletStore(scope).accounts).toEqual([account('A')]);
+	expect(createWalletStore(scope).selectedAccount).toEqual(account('A'));
+
+	stale.addAccounts([account('B')]);
+	expect(createWalletStore(scope).accounts).toEqual([account('A'), account('B')]);
+});
+
+it('keeps watch accounts this tab never showed when the watch wallet is disconnected', () => {
+	const scope = 'tabs-watch';
+	const watch = (address: string) => ({ ...account(address, 'watch'), isWatch: true });
+	const other = createWalletStore(scope);
+	other.addAccounts([watch('A')]);
+	const stale = createWalletStore(scope);
+
+	other.addAccounts([watch('B')]);
+	stale.removeAccount('watch');
+	expect(createWalletStore(scope).accounts).toEqual([watch('B')]);
+
+	stale.removeAccount('watch', 'B');
+	expect(createWalletStore(scope).accounts).toEqual([]);
+});
