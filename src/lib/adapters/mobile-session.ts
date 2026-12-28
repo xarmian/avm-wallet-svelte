@@ -108,7 +108,7 @@ export class MobileSession {
 
 	async restore(): Promise<string[]> {
 		moveSharedSession();
-		if (this.sdk.platform !== 'web') return this.openSaved();
+		if (this.sdk.platform !== 'web') return this.currentConnector(true)?.accounts ?? [];
 
 		try {
 			return await this.sdk.reconnectSession();
@@ -122,10 +122,7 @@ export class MobileSession {
 		const restored = await this.restore();
 		if (restored.length > 0) return restored;
 
-		// The SDK looks up its connector late, after a config download. With an SDK of its own, a
-		// new pairing can not receive a request meant for the session before it.
-		this.end(this.sdk.connector);
-		const sdk = (this.sdk = this.createSdk());
+		const sdk = this.replaceSdk();
 
 		localStorage.removeItem(SHARED_KEY);
 		try {
@@ -135,6 +132,11 @@ export class MobileSession {
 				const session = connector.session;
 				saveSession(this.id, session);
 				connector.transportClose();
+				// A closed connector reopens when the browser comes back online, and may then be
+				// the one that hears that the phone ended the session.
+				connector.on('disconnect', () =>
+					localStorage.removeItem(sessionKey(this.id, session.clientId))
+				);
 				sdk.connector = openConnector(this.id, session);
 			} else {
 				forgetSession(this.id);
@@ -161,9 +163,8 @@ export class MobileSession {
 		}
 
 		moveSharedSession();
-		if (!savedSession(this.id)) throw this.connectionEnded();
-		this.openSaved();
-		const connector = this.sdk.connector!;
+		const connector = this.currentConnector(true);
+		if (!connector) throw this.connectionEnded();
 
 		this.openRequests++;
 		try {
@@ -182,8 +183,7 @@ export class MobileSession {
 
 	async disconnect(): Promise<void> {
 		moveSharedSession();
-		const session = savedSession(this.id);
-		const connector = this.sdk.connector ?? (session && openConnector(this.id, session));
+		const connector = this.currentConnector(false) ?? this.sdk.connector;
 		this.sdk.connector = null;
 		forgetSession(this.id);
 
@@ -198,21 +198,38 @@ export class MobileSession {
 		await cleared;
 	}
 
-	/** Opens the saved session on a fresh socket, as an idle one may have gone dead. */
-	private openSaved(): string[] {
+	/**
+	 * The connector of the saved session, or null without one. `fresh` opens it on a new socket,
+	 * as an idle one may have gone dead.
+	 */
+	private currentConnector(fresh: boolean): WalletConnect | null {
 		const session = savedSession(this.id);
 		const connector = this.sdk.connector;
-		// The answer to an open request arrives on the connector that sent it.
-		if (connector && this.openRequests > 0) return session ? connector.accounts : [];
 
-		if (session) {
+		if (connector && connector.clientId === session?.clientId) {
+			// The answer to an open request arrives on the connector that sent it.
+			if (!fresh || this.openRequests > 0) return connector;
 			this.dropConnector();
-			this.sdk.connector = openConnector(this.id, session);
-			return this.sdk.connector.accounts;
+		} else if (connector) {
+			// Without a session, one that is not connected may be a pairing that waits for the phone.
+			if (!session && !connector.connected) return null;
+			// Another tab or instance ended this session.
+			this.replaceSdk();
 		}
-		// One that is not connected may be a pairing that waits for the phone.
-		if (connector?.connected) this.dropConnector();
-		return [];
+
+		if (session) this.sdk.connector = openConnector(this.id, session);
+		return this.sdk.connector;
+	}
+
+	/**
+	 * Ends what the SDK has open and starts a new one. The SDK looks up its connector late, after
+	 * a config download: with an SDK per session, a request can not reach the session after it.
+	 */
+	private replaceSdk(): MobileSdk {
+		const connector = this.sdk.connector;
+		this.sdk.connector = null;
+		this.end(connector);
+		return (this.sdk = this.createSdk());
 	}
 
 	private dropConnector(): void {
