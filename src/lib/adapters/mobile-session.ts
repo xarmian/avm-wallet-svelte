@@ -83,6 +83,12 @@ function moveSharedSession(): void {
 	const session = readSession(SHARED_KEY);
 	if (!session) return;
 
+	// A closed pairing connector can reopen and save a copy of a session that has moved on.
+	const isCopy = Object.keys(MARKERS).some(
+		(id) => localStorage.getItem(pointerKey(id as MobileWalletId)) === session.clientId
+	);
+	if (isCopy) return localStorage.removeItem(SHARED_KEY);
+
 	const owners = markedWallets();
 	if (owners.length !== 1 || savedSession(owners[0])) return;
 
@@ -96,7 +102,8 @@ function moveSharedSession(): void {
  */
 export class MobileSession {
 	private sdk: MobileSdk;
-	private openRequests = 0;
+	/** Stops what waits for the phone. It belongs to one session, like the SDK beside it. */
+	private waiting = new Set<() => void>();
 
 	constructor(
 		private readonly createSdk: () => MobileSdk,
@@ -114,7 +121,7 @@ export class MobileSession {
 			return await this.sdk.reconnectSession();
 		} finally {
 			// The SDK also opens whatever session it finds under the shared key.
-			if (this.openRequests === 0) this.dropConnector();
+			if (this.waiting.size === 0) this.dropConnector();
 		}
 	}
 
@@ -126,7 +133,10 @@ export class MobileSession {
 
 		localStorage.removeItem(SHARED_KEY);
 		try {
-			const accounts = await sdk.connect();
+			const accounts = await this.untilStopped(
+				sdk.connect(),
+				`Connecting ${this.walletName} was canceled.`
+			);
 			const connector = sdk.connector;
 			if (connector?.connected && sdk.platform === 'mobile') {
 				const session = connector.session;
@@ -137,7 +147,7 @@ export class MobileSession {
 				connector.on('disconnect', () =>
 					localStorage.removeItem(sessionKey(this.id, session.clientId))
 				);
-				sdk.connector = openConnector(this.id, session);
+				sdk.connector = this.open(session);
 			} else {
 				forgetSession(this.id);
 				sdk.connector = null;
@@ -163,28 +173,15 @@ export class MobileSession {
 		}
 
 		moveSharedSession();
-		const connector = this.currentConnector(true);
-		if (!connector) throw this.connectionEnded();
-
-		this.openRequests++;
-		try {
-			// The connector never settles a request whose session ends.
-			const ended = new Promise<never>((_, reject) =>
-				connector.on('disconnect', () => reject(this.connectionEnded()))
-			);
-			return await Promise.race([this.sdk.signTransaction(groups), ended]);
-		} catch (error) {
-			const current = connector.connected && this.sdk.connector === connector;
-			throw current ? error : this.connectionEnded();
-		} finally {
-			this.openRequests--;
-		}
+		const ended = `${this.walletName} is no longer connected. Connect it again.`;
+		if (!this.currentConnector(true)) throw new Error(ended);
+		return this.untilStopped(this.sdk.signTransaction(groups), ended);
 	}
 
 	async disconnect(): Promise<void> {
 		moveSharedSession();
-		const connector = this.currentConnector(false) ?? this.sdk.connector;
-		this.sdk.connector = null;
+		this.currentConnector(false);
+		this.replaceSdk();
 		forgetSession(this.id);
 
 		// Without a connector the SDK only clears storage, before its first await. A session
@@ -193,9 +190,29 @@ export class MobileSession {
 		const shared = markedWallets().length > 1 ? null : localStorage.getItem(SHARED_KEY);
 		const cleared = this.sdk.disconnect();
 		if (shared !== null) localStorage.setItem(SHARED_KEY, shared);
-
-		this.end(connector);
 		await cleared;
+	}
+
+	/** Waits for the phone. Neither SDK settles its promise when the session or pairing ends. */
+	private async untilStopped<T>(work: Promise<T>, message: string): Promise<T> {
+		const waiting = this.waiting;
+		let stop = () => {};
+		const stopped = new Promise<never>((_, reject) => {
+			stop = () => reject(new Error(message));
+		});
+		waiting.add(stop);
+		try {
+			return await Promise.race([work, stopped]);
+		} finally {
+			waiting.delete(stop);
+		}
+	}
+
+	private open(session: Session): WalletConnect {
+		const connector = openConnector(this.id, session);
+		const waiting = this.waiting;
+		connector.on('disconnect', () => waiting.forEach((stop) => stop()));
+		return connector;
 	}
 
 	/**
@@ -207,9 +224,10 @@ export class MobileSession {
 		const connector = this.sdk.connector;
 
 		if (connector && connector.clientId === session?.clientId) {
-			// The answer to an open request arrives on the connector that sent it.
-			if (!fresh || this.openRequests > 0) return connector;
-			this.dropConnector();
+			if (!fresh) return connector;
+			// The answer to an open request arrives on the connector that sent it, so that one
+			// stays open beside the new one.
+			if (this.waiting.size === 0) this.dropConnector();
 		} else if (connector) {
 			// Without a session, one that is not connected may be a pairing that waits for the phone.
 			if (!session && !connector.connected) return null;
@@ -217,7 +235,7 @@ export class MobileSession {
 			this.replaceSdk();
 		}
 
-		if (session) this.sdk.connector = openConnector(this.id, session);
+		if (session) this.sdk.connector = this.open(session);
 		return this.sdk.connector;
 	}
 
@@ -226,10 +244,14 @@ export class MobileSession {
 	 * a config download: with an SDK per session, a request can not reach the session after it.
 	 */
 	private replaceSdk(): MobileSdk {
-		const connector = this.sdk.connector;
-		this.sdk.connector = null;
+		const { sdk, waiting } = this;
+		const connector = sdk.connector;
+		sdk.connector = null;
 		this.end(connector);
-		return (this.sdk = this.createSdk());
+		this.waiting = new Set();
+		this.sdk = this.createSdk();
+		waiting.forEach((stop) => stop());
+		return this.sdk;
 	}
 
 	private dropConnector(): void {
@@ -249,9 +271,5 @@ export class MobileSession {
 		connector.off('connect');
 		connector.on('connect', kill);
 		connector.transportClose();
-	}
-
-	private connectionEnded(): Error {
-		return new Error(`${this.walletName} is no longer connected. Connect it again.`);
 	}
 }
