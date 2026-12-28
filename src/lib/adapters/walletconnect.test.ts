@@ -672,6 +672,25 @@ describe('WalletConnectAdapter restored sessions', () => {
 		]);
 	});
 
+	it('rejects authenticate when WalletConnect returns a null signature', async () => {
+		localStorage.setItem('wc-session-owner-voiwallet', 'voiwallet');
+		const client = fakeClient([session('only', 1000)]);
+		const adapter = await adapterOn(client);
+		const params = { genesisHash: payment().genesisHash, genesisID: 'test-v1', minFee: 1000 };
+		internals(adapter).config.algodClient.getTransactionParams = () => ({ do: async () => params });
+		client.request.mockResolvedValueOnce([null] as unknown as string[]);
+		// Keep the authentication note in the same realm as the transaction.
+		const encoder = new TextEncoder();
+		const encode = encoder.encode.bind(encoder);
+		vi.spyOn(TextEncoder.prototype, 'encode').mockImplementation((text) =>
+			Uint8Array.from(encode(text))
+		);
+
+		await expect(adapter.authenticate(account.addr.toString())).rejects.toThrow(
+			'Failed to sign authentication transaction'
+		);
+	});
+
 	it('propagates a client request rejection from signTransactions', async () => {
 		localStorage.setItem('wc-session-owner-voiwallet', 'voiwallet');
 		const client = fakeClient([session('only', 1000)]);
