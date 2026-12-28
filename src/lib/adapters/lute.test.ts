@@ -86,6 +86,27 @@ describe('LuteWalletAdapter.signTransactions', () => {
 	});
 });
 
+describe('LuteWalletAdapter.authenticate', () => {
+	it('rejects when lute-connect returns a null signature', async ({ onTestFinished }) => {
+		const { adapter } = adapterReturning([null]);
+		const params = { genesisHash: new Uint8Array(32), genesisID: 'test-v1', minFee: 1000 };
+		(adapter as unknown as { config: unknown }).config = {
+			algodClient: { getTransactionParams: () => ({ do: async () => params }) }
+		};
+		// Keep the authentication note in the same realm as the transaction.
+		const encoder = new TextEncoder();
+		const encode = encoder.encode.bind(encoder);
+		const spy = vi
+			.spyOn(TextEncoder.prototype, 'encode')
+			.mockImplementation((text) => Uint8Array.from(encode(text)));
+		onTestFinished(() => spy.mockRestore());
+
+		await expect(adapter.authenticate(a.addr.toString())).rejects.toThrow(
+			'Failed to sign authentication transaction'
+		);
+	});
+});
+
 describe('Lute adapter through the signer', () => {
 	const signer = { address: a.addr.toString(), walletId: 'lute' as const };
 

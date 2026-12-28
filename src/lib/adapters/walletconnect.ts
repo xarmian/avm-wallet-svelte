@@ -1021,7 +1021,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 		const signed = await this.signTransactions([[authTx]]);
 
-		if (!signed[0]) {
+		if (!signed[0]?.length) {
 			throw new Error('Failed to sign authentication transaction');
 		}
 
