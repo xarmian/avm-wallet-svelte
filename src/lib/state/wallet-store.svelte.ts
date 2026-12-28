@@ -9,6 +9,8 @@ import type {
 	AccountRemovedHandler
 } from './types.js';
 
+type SavedAccount = PersistedState['accounts'][number];
+
 /**
  * Create the wallet store.
  * Uses Svelte 5 runes for reactive state management.
@@ -93,19 +95,30 @@ export function createWalletStore(scopeId = 'default') {
 	}
 
 	/**
-	 * Persist current state to localStorage.
+	 * Apply one change to the saved accounts and save this tab's selection.
 	 */
-	function persist(): void {
+	function persist(change: (saved: SavedAccount[]) => SavedAccount[] = (saved) => saved): void {
+		// Read at write time: another tab, or a handler, may have saved since this tab last read.
+		const latest = loadPersistedState();
+		const saved = change(latest?.accounts ?? []).map((a) => ({
+			address: a.address,
+			walletId: a.walletId,
+			isWatch: a.isWatch,
+			name: a.name,
+			networkId: a.networkId
+		}));
+
+		const find = (address?: string | null, walletId?: WalletId | null) =>
+			saved.find((a) => a.address === address && a.walletId === walletId);
+		const selected =
+			find(selectedAccount?.address, selectedAccount?.walletId) ??
+			find(latest?.selectedAddress, latest?.selectedWalletId) ??
+			saved[0];
+
 		persistState({
-			accounts: accounts.map((a) => ({
-				address: a.address,
-				walletId: a.walletId,
-				isWatch: a.isWatch,
-				name: a.name,
-				networkId: a.networkId
-			})),
-			selectedAddress: selectedAccount?.address ?? null,
-			selectedWalletId: selectedAccount?.walletId ?? null
+			accounts: saved,
+			selectedAddress: selected?.address ?? null,
+			selectedWalletId: selected?.walletId ?? null
 		});
 	}
 
@@ -150,9 +163,13 @@ export function createWalletStore(scopeId = 'default') {
 		 * Add accounts to the store.
 		 */
 		addAccounts(newAccounts: ConnectedAccount[]): void {
-			const existing = new Set(accounts.map((a) => `${a.walletId}:${a.address}`));
+			if (newAccounts.length === 0) return;
 
-			const toAdd = newAccounts.filter((a) => !existing.has(`${a.walletId}:${a.address}`));
+			const notIn = (list: SavedAccount[]) => {
+				const existing = new Set(list.map((a) => `${a.walletId}:${a.address}`));
+				return newAccounts.filter((a) => !existing.has(`${a.walletId}:${a.address}`));
+			};
+			const toAdd = notIn(accounts);
 
 			if (toAdd.length > 0) {
 				accounts = [...accounts, ...toAdd];
@@ -161,39 +178,48 @@ export function createWalletStore(scopeId = 'default') {
 				if (!selectedAccount && accounts.length > 0) {
 					selectedAccount = accounts[0];
 				}
-
-				persist();
-
-				// Notify handlers
-				toAdd.forEach((a) => onAccountAdded?.(a));
 			}
+
+			persist((saved) => [...saved, ...notIn(saved)]);
+
+			// Notify handlers
+			toAdd.forEach((a) => onAccountAdded?.(a));
 		},
 
 		/**
 		 * Remove accounts from the store.
 		 */
 		removeAccount(walletId: WalletId, address?: string): void {
-			const isRemoved = (a: ConnectedAccount) =>
+			const isRemoved = (a: SavedAccount) =>
 				a.walletId === walletId && (!address || a.address === address);
 			const toRemove = accounts.filter(isRemoved);
 
 			// The token is stored per address, so keep it while another entry that can sign in has
 			// the address. A watch entry cannot: it has no sign-in status and no way to sign out.
-			const removeUnusedToken = ({ address }: ConnectedAccount) => {
-				if (!accounts.some((a) => a.address === address && !a.isWatch && !isRemoved(a))) {
+			// The saved list decides, because another tab may have added or removed entries.
+			const savedAccounts = () => loadPersistedState()?.accounts ?? [];
+			const addresses = new Set(
+				[...toRemove, ...savedAccounts().filter(isRemoved)].map((a) => a.address)
+			);
+			const removeUnusedToken = (address: string) => {
+				if (!savedAccounts().some((a) => a.address === address && !a.isWatch && !isRemoved(a))) {
 					Cookies.remove(`${TOKEN_PREFIX}${address}`);
 				}
 			};
 
-			toRemove.forEach((a) => {
-				removeUnusedToken(a);
-				onAccountRemoved?.(a);
-			});
-
-			accounts = accounts.filter((a) => !isRemoved(a));
+			addresses.forEach(removeUnusedToken);
+			toRemove.forEach((a) => onAccountRemoved?.(a));
 
 			// A handler may have removed the last other entry with the address
-			toRemove.forEach(removeUnusedToken);
+			addresses.forEach(removeUnusedToken);
+
+			// An entry another tab removed is still listed here, and may just have lost its token
+			const refreshStatus = (a: ConnectedAccount) =>
+				a.authenticated && addresses.has(a.address) && !hasValidToken(a.address)
+					? { ...a, authenticated: false }
+					: a;
+			accounts = accounts.filter((a) => !isRemoved(a)).map(refreshStatus);
+			if (selectedAccount) selectedAccount = refreshStatus(selectedAccount);
 
 			// Update selection if needed
 			if (
@@ -205,7 +231,12 @@ export function createWalletStore(scopeId = 'default') {
 				selectedAccount = accounts[0] ?? null;
 			}
 
-			persist();
+			// Disconnecting the watch wallet passes no address. Keep watch accounts that another tab
+			// saved and this tab never showed.
+			const isUnseenWatch = (a: SavedAccount) =>
+				a.isWatch && !address && !toRemove.some((seen) => seen.address === a.address);
+
+			persist((saved) => saved.filter((a) => !isRemoved(a) || isUnseenWatch(a)));
 		},
 
 		/**
@@ -306,7 +337,7 @@ export function createWalletStore(scopeId = 'default') {
 				selectedAccount = { ...selectedAccount, name };
 			}
 
-			persist();
+			persist((saved) => saved.map((a) => (a.address === address ? { ...a, name } : a)));
 		},
 
 		/**
