@@ -204,3 +204,21 @@ it('keeps watch accounts this tab never showed when the watch wallet is disconne
 	stale.removeAccount('watch', 'B');
 	expect(createWalletStore(scope).accounts).toEqual([]);
 });
+
+it('decides which tokens to remove from the saved accounts, not from what this tab lists', () => {
+	const scope = 'tabs-token';
+	const other = createWalletStore(scope);
+	other.addAccounts([account('A'), account('B'), account('B', 'lute')]);
+	const stale = createWalletStore(scope);
+	other.addAccounts([account('A', 'lute'), account('C')]);
+	other.removeAccount('lute', 'B');
+	['A', 'B', 'C'].forEach((address) => seedToken(scope, address, `token-${address}`));
+
+	stale.removeAccount('pera');
+	expect(createWalletStore(scope).accounts).toEqual([
+		{ ...account('A', 'lute'), authenticated: true }
+	]);
+	expect(stale.getToken('A')).toBe('token-A');
+	expect(stale.getToken('B')).toBeUndefined();
+	expect(stale.getToken('C')).toBeUndefined();
+});

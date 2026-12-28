@@ -196,21 +196,24 @@ export function createWalletStore(scopeId = 'default') {
 
 			// The token is stored per address, so keep it while another entry that can sign in has
 			// the address. A watch entry cannot: it has no sign-in status and no way to sign out.
-			const removeUnusedToken = ({ address }: ConnectedAccount) => {
-				if (!accounts.some((a) => a.address === address && !a.isWatch && !isRemoved(a))) {
+			// The saved list decides, because another tab may have added or removed entries.
+			const savedAccounts = () => loadPersistedState()?.accounts ?? [];
+			const addresses = new Set(
+				[...toRemove, ...savedAccounts().filter(isRemoved)].map((a) => a.address)
+			);
+			const removeUnusedToken = (address: string) => {
+				if (!savedAccounts().some((a) => a.address === address && !a.isWatch && !isRemoved(a))) {
 					Cookies.remove(`${TOKEN_PREFIX}${address}`);
 				}
 			};
 
-			toRemove.forEach((a) => {
-				removeUnusedToken(a);
-				onAccountRemoved?.(a);
-			});
+			addresses.forEach(removeUnusedToken);
+			toRemove.forEach((a) => onAccountRemoved?.(a));
 
 			accounts = accounts.filter((a) => !isRemoved(a));
 
 			// A handler may have removed the last other entry with the address
-			toRemove.forEach(removeUnusedToken);
+			addresses.forEach(removeUnusedToken);
 
 			// Update selection if needed
 			if (
