@@ -62,6 +62,21 @@
 	// Track which account is being signed in
 	let signingInAddress = $state<string | null>(null);
 
+	// The last failed sign-in. An address can be connected through two wallets, so keep both keys.
+	let signInError = $state<
+		(Pick<ConnectedAccount, 'address' | 'walletId'> & { message: string; canceled: boolean }) | null
+	>(null);
+
+	function describeSignInError(error: unknown) {
+		// Some wallets reject with a plain object instead of an Error.
+		const raw = typeof error === 'string' ? error : (error as { message?: unknown })?.message;
+		const reason = typeof raw === 'string' ? raw.trim() : '';
+		if (/reject|cancel|declin|denied/i.test(reason)) {
+			return { message: 'Sign-in canceled', canceled: true };
+		}
+		return { message: reason ? `Sign-in failed: ${reason}` : 'Sign-in failed', canceled: false };
+	}
+
 	function handleSelect(account: ConnectedAccount) {
 		if (accountMode === 'selection') walletStore.selectAccount(account);
 		onAccountPicked?.(account);
@@ -72,6 +87,8 @@
 		if (signingInAddress) return;
 
 		signingInAddress = account.address;
+		signInError = null;
+		uiStore.clearAuthError();
 
 		try {
 			const adapter = registry.getAdapter(account.walletId);
@@ -84,6 +101,11 @@
 		} catch (error) {
 			console.error('Sign-in failed:', error);
 			uiStore.setAuthError(error instanceof Error ? error.message : 'Sign-in failed');
+			signInError = {
+				address: account.address,
+				walletId: account.walletId,
+				...describeSignInError(error)
+			};
 		} finally {
 			signingInAddress = null;
 		}
@@ -149,6 +171,10 @@
 							{showSignInStatus}
 							{showSignInButton}
 							signingIn={signingInAddress === account.address}
+							signInError={signInError?.address === account.address &&
+							signInError.walletId === account.walletId
+								? signInError
+								: null}
 							onSelect={() => handleSelect(account)}
 							onSignIn={() => handleSignIn(account)}
 							onSignOut={() => handleSignOut(account)}
