@@ -210,10 +210,16 @@ export function createWalletStore(scopeId = 'default') {
 			addresses.forEach(removeUnusedToken);
 			toRemove.forEach((a) => onAccountRemoved?.(a));
 
-			accounts = accounts.filter((a) => !isRemoved(a));
-
 			// A handler may have removed the last other entry with the address
 			addresses.forEach(removeUnusedToken);
+
+			// An entry another tab removed is still listed here, and may just have lost its token
+			const refreshStatus = (a: ConnectedAccount) =>
+				a.authenticated && addresses.has(a.address) && !hasValidToken(a.address)
+					? { ...a, authenticated: false }
+					: a;
+			accounts = accounts.filter((a) => !isRemoved(a)).map(refreshStatus);
+			if (selectedAccount) selectedAccount = refreshStatus(selectedAccount);
 
 			// Update selection if needed
 			if (

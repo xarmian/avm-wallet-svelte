@@ -209,10 +209,10 @@ it('decides which tokens to remove from the saved accounts, not from what this t
 	const scope = 'tabs-token';
 	const other = createWalletStore(scope);
 	other.addAccounts([account('A'), account('B'), account('B', 'lute')]);
+	['A', 'B', 'C'].forEach((address) => seedToken(scope, address, `token-${address}`));
 	const stale = createWalletStore(scope);
 	other.addAccounts([account('A', 'lute'), account('C')]);
 	other.removeAccount('lute', 'B');
-	['A', 'B', 'C'].forEach((address) => seedToken(scope, address, `token-${address}`));
 
 	stale.removeAccount('pera');
 	expect(createWalletStore(scope).accounts).toEqual([
@@ -221,4 +221,7 @@ it('decides which tokens to remove from the saved accounts, not from what this t
 	expect(stale.getToken('A')).toBe('token-A');
 	expect(stale.getToken('B')).toBeUndefined();
 	expect(stale.getToken('C')).toBeUndefined();
+	// Still listed here, but no longer signed in
+	expect(stale.accounts).toEqual([account('B', 'lute')]);
+	expect(stale.selectedAccount).toEqual(account('B', 'lute'));
 });
