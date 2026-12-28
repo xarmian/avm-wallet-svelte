@@ -71,7 +71,7 @@ function openConnector(id: MobileWalletId, session: Session): WalletConnect {
 
 function markedWallets(): MobileWalletId[] {
 	return (['pera', 'defly'] as const).filter(
-		(id) => readJson<{ type: string }>(MARKERS[id].key)?.type === MARKERS[id].type
+		(id) => localStorage.getItem(MARKERS[id].key) !== null
 	);
 }
 
@@ -89,10 +89,12 @@ function moveSharedSession(): void {
 	);
 	if (isCopy) return localStorage.removeItem(SHARED_KEY);
 
-	const owners = markedWallets();
-	if (owners.length !== 1 || savedSession(owners[0])) return;
+	const [owner, other] = markedWallets();
+	if (!owner || other || savedSession(owner)) return;
+	// Pera Web has a marker of another type, and no session here.
+	if (readJson<{ type: string }>(MARKERS[owner].key)?.type !== MARKERS[owner].type) return;
 
-	saveSession(owners[0], session);
+	saveSession(owner, session);
 	localStorage.removeItem(SHARED_KEY);
 }
 
@@ -104,6 +106,8 @@ export class MobileSession {
 	private sdk: MobileSdk;
 	/** Stops what waits for the phone. It belongs to one session, like the SDK beside it. */
 	private waiting = new Set<() => void>();
+	/** Older connectors of this session, kept open while a request waits. */
+	private older: WalletConnect[] = [];
 
 	constructor(
 		private readonly createSdk: () => MobileSdk,
@@ -205,6 +209,8 @@ export class MobileSession {
 			return await Promise.race([work, stopped]);
 		} finally {
 			waiting.delete(stop);
+			// Left open, one could take the answer to a later request, which it does not know.
+			if (waiting.size === 0) this.older.splice(0).forEach((old) => old.transportClose());
 		}
 	}
 
@@ -227,7 +233,8 @@ export class MobileSession {
 			if (!fresh) return connector;
 			// The answer to an open request arrives on the connector that sent it, so that one
 			// stays open beside the new one.
-			if (this.waiting.size === 0) this.dropConnector();
+			if (this.waiting.size > 0) this.older.push(connector);
+			else this.dropConnector();
 		} else if (connector) {
 			// Without a session, one that is not connected may be a pairing that waits for the phone.
 			if (!session && !connector.connected) return null;
@@ -248,6 +255,11 @@ export class MobileSession {
 		const connector = sdk.connector;
 		sdk.connector = null;
 		this.end(connector);
+		// One that is still downloading its config would go on to show a QR code.
+		Object.defineProperty(sdk, 'connector', {
+			get: () => null,
+			set: (late: WalletConnect | null) => this.end(late)
+		});
 		this.waiting = new Set();
 		this.sdk = this.createSdk();
 		waiting.forEach((stop) => stop());
