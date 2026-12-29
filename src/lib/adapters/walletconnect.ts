@@ -214,14 +214,44 @@ async function getSharedProvider(
 }
 
 /**
- * Clean up the shared provider.
+ * The topic of the session each provider paired last. Adapters pair on the SignClient, so
+ * the provider itself only knows the session it found in storage when it started.
+ */
+const lastPairedTopics = new WeakMap<InstanceType<typeof UniversalProvider>, string>();
+
+/** The topic of the session paired last, else of the one the provider started with. */
+function currentTopic(provider: InstanceType<typeof UniversalProvider>): string | undefined {
+	return lastPairedTopics.get(provider) ?? provider.session?.topic;
+}
+
+/**
+ * Disconnect a session by topic. Not through provider.disconnect(), which also ends the
+ * pairings of connections that still wait for approval.
+ */
+async function disconnectTopic(
+	provider: InstanceType<typeof UniversalProvider>,
+	topic: string,
+	message: string
+): Promise<void> {
+	await provider.client.disconnect({ topic, reason: { code: 6000, message } });
+	if (provider.session?.topic === topic) provider.session = undefined;
+	try {
+		for (const key of ['namespaces', 'optionalNamespaces', 'sessionProperties']) {
+			await provider.client.core.storage.removeItem(`${PROVIDER_STORAGE}${key}${topic}`);
+		}
+	} catch {
+		// The session is gone; leftover provider keys are harmless
+	}
+}
+
+/**
+ * Clean up the shared provider. Ends the session paired last, else the one it started with.
  */
 export async function destroySharedProvider(): Promise<void> {
 	if (sharedProvider) {
 		try {
-			if (sharedProvider.session) {
-				await sharedProvider.disconnect();
-			}
+			const topic = currentTopic(sharedProvider);
+			if (topic) await disconnectTopic(sharedProvider, topic, 'User disconnected');
 			// @ts-expect-error removeAllListeners exists at runtime
 			sharedProvider.removeAllListeners?.();
 		} catch {
@@ -550,14 +580,6 @@ export class WalletConnectAdapter implements WalletAdapter {
 	};
 
 	/**
-	 * Handler for display_uri events.
-	 * Bound as an instance method to allow proper removal.
-	 */
-	private handleDisplayUri = (uri: string): void => {
-		emit(modalHandlers, this.scopeId, { type: 'show', uri, walletName: this.name });
-	};
-
-	/**
 	 * Handler for page visibility changes.
 	 * Validates session when user returns to the page.
 	 */
@@ -591,8 +613,8 @@ export class WalletConnectAdapter implements WalletAdapter {
 				return false;
 			}
 		} catch {
-			// If we can't check sessions, fall back to provider.session check
-			if (!this.provider!.session || this.provider!.session.topic !== this.session!.topic) {
+			// If we can't check sessions, fall back to the provider's current session
+			if (currentTopic(this.provider) !== this.session!.topic) {
 				console.log(`[${this.id}:${this.scopeId}] Session mismatch detected during validation`);
 				this.session = null;
 				this._accounts = [];
@@ -685,31 +707,11 @@ export class WalletConnectAdapter implements WalletAdapter {
 		this.persistSession();
 	}
 
-	/**
-	 * Disconnect a session by topic. The provider's own session goes through
-	 * provider.disconnect() so UniversalProvider clears its session, namespaces and pairings.
-	 */
-	private async disconnectTopic(topic: string, message: string): Promise<void> {
-		const provider = this.provider!;
-		if (provider.session?.topic === topic) {
-			await provider.disconnect();
-			return;
-		}
-		await provider.client.disconnect({ topic, reason: { code: 6000, message } });
-		try {
-			for (const key of ['namespaces', 'optionalNamespaces', 'sessionProperties']) {
-				await provider.client.core.storage.removeItem(`${PROVIDER_STORAGE}${key}${topic}`);
-			}
-		} catch {
-			// The session is gone; leftover provider keys are harmless
-		}
-	}
-
 	/** Best-effort removal of a session; true once it is gone from the store. */
 	private async removeTopic(topic: string, message: string): Promise<boolean> {
 		try {
 			console.log(`[${this.id}:${this.scopeId}] Removing session - topic: ${topic}`);
-			await this.disconnectTopic(topic, message);
+			await disconnectTopic(this.provider!, topic, message);
 			return true;
 		} catch (error) {
 			console.warn(`[${this.id}:${this.scopeId}] Failed to remove session ${topic}:`, error);
@@ -801,15 +803,12 @@ export class WalletConnectAdapter implements WalletAdapter {
 		this._accounts = [];
 		this.chainId = this.configChainId;
 
-		// Show pairing URIs only while this adapter connects: the provider is shared, so a
-		// listener left behind would show another adapter's pairing under this wallet's name
+		// Pair on the SignClient: provider.connect() announces every link to all adapters, keeps
+		// only the last session and drops the pairings of other connections
 		const provider = this.provider;
-		provider.off('display_uri', this.handleDisplayUri);
-		provider.on('display_uri', this.handleDisplayUri);
-
-		// Connect with required namespaces
 		const connectParams = {
-			namespaces: {
+			requiredNamespaces: {},
+			optionalNamespaces: {
 				algorand: {
 					chains: [this.chainId!],
 					methods: ['algo_signTxn'],
@@ -823,7 +822,11 @@ export class WalletConnectAdapter implements WalletAdapter {
 		const keepTopic = pending !== null;
 
 		try {
-			const sessionData = await provider.connect(connectParams);
+			const { uri, approval } = await provider.client.connect(connectParams);
+			if (uri) {
+				emit(modalHandlers, this.scopeId, { type: 'show', uri, walletName: this.name });
+			}
+			const sessionData = await approval();
 
 			// Hide modal after connection attempt
 			emit(modalHandlers, this.scopeId, { type: 'hide' });
@@ -831,6 +834,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			if (!sessionData) {
 				throw new Error('Failed to establish WalletConnect session');
 			}
+			lastPairedTopics.set(provider, sessionData.topic);
 
 			// A wallet that did not grant signing cannot be used: remove its session, and
 			// quarantine it if the removal fails so a later load never adopts it
@@ -858,8 +862,6 @@ export class WalletConnectAdapter implements WalletAdapter {
 			emit(modalHandlers, this.scopeId, { type: 'hide' });
 			this.clearPersistedSession(keepTopic);
 			throw error;
-		} finally {
-			provider.off('display_uri', this.handleDisplayUri);
 		}
 	}
 
@@ -1001,9 +1003,8 @@ export class WalletConnectAdapter implements WalletAdapter {
 	 */
 	async clearAllSessions(): Promise<void> {
 		try {
-			if (this.provider) {
-				await this.provider.disconnect();
-			}
+			const topic = this.provider && currentTopic(this.provider);
+			if (topic) await disconnectTopic(this.provider!, topic, 'User disconnected');
 		} catch {
 			// Ignore errors
 		}
@@ -1035,7 +1036,6 @@ export class WalletConnectAdapter implements WalletAdapter {
 		if (this.provider) {
 			this.provider.client?.off('session_delete', this.handleSessionDelete);
 			this.provider.client?.off('session_expire', this.handleSessionExpire);
-			this.provider.off('display_uri', this.handleDisplayUri);
 		}
 
 		// Remove visibility change listener

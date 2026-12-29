@@ -78,7 +78,8 @@ function fakeClient(sessions: FakeSession[]) {
 	const kv = new Map<string, unknown>();
 	for (const s of sessions) kv.set(`${NS_KEY}${s.topic}`, s.namespaces);
 	const events = new EventEmitter();
-	let pending: FakeSession | null = null;
+	let approved: FakeSession | null = null;
+	const waiting: ((s: FakeSession) => void)[] = [];
 	const client = {
 		session: {
 			getAll: () => [...store.values()],
@@ -112,17 +113,20 @@ function fakeClient(sessions: FakeSession[]) {
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			store.delete(topic);
 		}),
-		// Pairing approval: the next connect() settles with the session queued by approveNext().
+		// Each connect() has its own link. Its approval settles with the session queued by
+		// approveNext(), else once a test passes a session to its entry in `waiting`.
 		connect: vi.fn(async () => ({
-			uri: 'wc:test@2',
+			uri: `wc:test${client.connect.mock.calls.length}@2`,
 			approval: async () => {
-				const s = pending!;
+				const s = approved ?? (await new Promise<FakeSession>((resolve) => waiting.push(resolve)));
+				approved = null;
 				store.set(s.topic, s);
 				return s;
 			}
 		})),
+		waiting,
 		approveNext(s: FakeSession) {
-			pending = s;
+			approved = s;
 		},
 		/**
 		 * Delete or expire a session the way sign-client does: drop it, then emit. A peer
@@ -220,6 +224,9 @@ describe('WalletConnectAdapter restored sessions', () => {
 		await voi.signTransactions([[payment()]]);
 		expect(requestedTopic(client)).toBe(internals(voi).session.topic);
 		expect(requestedTopic(client)).toBe('voi');
+		// The provider still holds the session it started with
+		await biatec.signTransactions([[payment()]]);
+		expect(requestedTopic(client)).toBe('biatec');
 	});
 
 	it('restores the newest unrecorded session for the sole claim and prunes the rest', async () => {
@@ -717,14 +724,6 @@ describe('WalletConnectAdapter restored sessions', () => {
 });
 
 describe('WalletConnectAdapter pairing URI', () => {
-	const rejectNextPairing = (client: Client) =>
-		client.connect.mockImplementationOnce(async () => ({
-			uri: 'wc:test@2',
-			approval: async () => {
-				throw new Error('Pairing rejected');
-			}
-		}));
-
 	it('shows a later pairing URI only in the scope of the adapter that is connecting', async () => {
 		const seen: Record<string, WalletConnectModalEvent[]> = { a: [], b: [] };
 		const off = ['a', 'b'].map((scope) => onWalletConnectModal((e) => seen[scope].push(e), scope));
@@ -739,26 +738,39 @@ describe('WalletConnectAdapter pairing URI', () => {
 			await b.connect();
 			expect(seen.a).toEqual([]);
 			expect(seen.b.filter((e) => e.type === 'show')).toEqual([
-				{ type: 'show', uri: 'wc:test@2', walletName: b.name }
+				{ type: 'show', uri: 'wc:test2@2', walletName: b.name }
 			]);
 		} finally {
 			off.forEach((f) => f());
 		}
 	});
 
-	it('stops showing pairing URIs to an adapter whose connect failed', async () => {
-		const seen: WalletConnectModalEvent[] = [];
-		const off = onWalletConnectModal((e) => seen.push(e), 'a');
+	it('keeps the links and sessions of two overlapping connections apart', async () => {
+		const seen: Record<string, WalletConnectModalEvent[]> = { a: [], b: [] };
+		const off = ['a', 'b'].map((scope) => onWalletConnectModal((e) => seen[scope].push(e), scope));
 		try {
 			const client = fakeClient([]);
 			const a = await adapterOn(client, 'voiwallet', { scope: 'a' });
-			rejectNextPairing(client);
-			await expect(a.connect()).rejects.toThrow('Pairing rejected');
-			seen.length = 0;
-			internals(a).provider.events.emit('display_uri', 'wc:later@2');
-			expect(seen).toEqual([]);
+			const b = await adapterOn(client, 'biatec', { scope: 'b' });
+			const connecting = [a.connect(), b.connect()];
+			await vi.waitFor(() => expect(client.waiting).toHaveLength(2));
+			expect(seen).toEqual({
+				a: [{ type: 'show', uri: 'wc:test1@2', walletName: a.name }],
+				b: [{ type: 'show', uri: 'wc:test2@2', walletName: b.name }]
+			});
+
+			client.waiting[0](session('A', 1000));
+			client.waiting[1](session('B', 2000));
+			await Promise.all(connecting);
+			for (const [adapter, topic] of [
+				[a, 'A'],
+				[b, 'B']
+			] as const) {
+				await adapter.signTransactions([[payment()]]);
+				expect(requestedTopic(client)).toBe(topic);
+			}
 		} finally {
-			off();
+			off.forEach((f) => f());
 		}
 	});
 });
@@ -767,7 +779,7 @@ describe('WalletConnectAdapter handlers sharing a scope', () => {
 	const shows = (events: WalletConnectModalEvent[]) => events.filter((e) => e.type === 'show');
 	const showOf = (adapter: WalletConnectAdapter) => ({
 		type: 'show',
-		uri: 'wc:test@2',
+		uri: 'wc:test1@2',
 		walletName: adapter.name
 	});
 
