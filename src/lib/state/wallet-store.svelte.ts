@@ -122,6 +122,45 @@ export function createWalletStore(scopeId = 'default') {
 		});
 	}
 
+	function setAuthenticated(walletId: WalletId, address: string, token: string): void {
+		// Store token in cookie
+		Cookies.set(`${TOKEN_PREFIX}${address}`, token, {
+			secure: true,
+			sameSite: 'strict',
+			expires: 90 // days
+		});
+
+		// Update account state
+		accounts = accounts.map((a) => {
+			if (a.walletId === walletId && a.address === address) {
+				const updated = { ...a, authenticated: true };
+				onAccountAuthenticated?.(updated);
+				return updated;
+			}
+			return a;
+		});
+
+		// Update selected account if it matches
+		if (selectedAccount?.address === address && selectedAccount?.walletId === walletId) {
+			selectedAccount = { ...selectedAccount, authenticated: true };
+		}
+
+		persist();
+	}
+
+	/** How often sign-ins were ended for one account, for a whole wallet, or for all (key ''). */
+	const endings: Record<string, number> = {};
+
+	function endSignIns(walletId?: WalletId, address?: string): void {
+		const key = [walletId, address].filter(Boolean).join(':');
+		endings[key] = (endings[key] ?? 0) + 1;
+	}
+
+	/** Grows with every removal, sign-out or reset that covers the account. */
+	function signInEndings(walletId: WalletId, address: string): number {
+		return ['', walletId, `${walletId}:${address}`].reduce((n, key) => n + (endings[key] ?? 0), 0);
+	}
+
 	return {
 		// Getters for reactive state
 		get accounts() {
@@ -190,6 +229,8 @@ export function createWalletStore(scopeId = 'default') {
 		 * Remove accounts from the store.
 		 */
 		removeAccount(walletId: WalletId, address?: string): void {
+			endSignIns(walletId, address);
+
 			const isRemoved = (a: SavedAccount) =>
 				a.walletId === walletId && (!address || a.address === address);
 			const toRemove = accounts.filter(isRemoved);
@@ -267,36 +308,38 @@ export function createWalletStore(scopeId = 'default') {
 		/**
 		 * Set an account as authenticated and store its token.
 		 */
-		setAuthenticated(walletId: WalletId, address: string, token: string): void {
-			// Store token in cookie
-			Cookies.set(`${TOKEN_PREFIX}${address}`, token, {
-				secure: true,
-				sameSite: 'strict',
-				expires: 90 // days
-			});
+		setAuthenticated,
 
-			// Update account state
-			accounts = accounts.map((a) => {
-				if (a.walletId === walletId && a.address === address) {
-					const updated = { ...a, authenticated: true };
-					onAccountAuthenticated?.(updated);
-					return updated;
+		/**
+		 * Begin a sign-in. Call the returned function with the token the wallet answers with: it
+		 * stores the token and returns true, or does nothing and returns false when the account
+		 * is no longer listed, or was removed or signed out since the sign-in began.
+		 */
+		beginSignIn(walletId: WalletId, address: string): (token: string) => boolean {
+			const isListed = (list: SavedAccount[]) =>
+				list.some((a) => a.walletId === walletId && a.address === address);
+			// Not saved when storage is out of reach. Else another tab can remove it there.
+			const isSaved = () => isListed(loadPersistedState()?.accounts ?? []);
+			const begun = signInEndings(walletId, address);
+			const wasSaved = isSaved();
+			return (token) => {
+				if (
+					signInEndings(walletId, address) !== begun ||
+					!isListed(accounts) ||
+					(wasSaved && !isSaved())
+				) {
+					return false;
 				}
-				return a;
-			});
-
-			// Update selected account if it matches
-			if (selectedAccount?.address === address && selectedAccount?.walletId === walletId) {
-				selectedAccount = { ...selectedAccount, authenticated: true };
-			}
-
-			persist();
+				setAuthenticated(walletId, address, token);
+				return true;
+			};
 		},
 
 		/**
 		 * Log out an account (remove auth token).
 		 */
 		logout(walletId: WalletId, address: string): void {
+			endSignIns(walletId, address);
 			Cookies.remove(`${TOKEN_PREFIX}${address}`);
 
 			accounts = accounts.map((a) => {
@@ -344,6 +387,7 @@ export function createWalletStore(scopeId = 'default') {
 		 * Clear all accounts and tokens.
 		 */
 		reset(): void {
+			endSignIns();
 			accounts.forEach((a) => {
 				Cookies.remove(`${TOKEN_PREFIX}${a.address}`);
 			});

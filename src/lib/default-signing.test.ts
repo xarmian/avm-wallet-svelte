@@ -78,7 +78,8 @@ for (const [name, sign] of Object.entries({ signTransactions, signAndSendTransac
 			expect(lookup).toHaveBeenCalledWith('pera');
 			expect(adapter.signTransactions).toHaveBeenCalledOnce();
 			expect(adapter.signTransactions).toHaveBeenCalledWith(expect.any(Array), {
-				message: 'Confirm'
+				message: 'Confirm',
+				signer: signer.address
 			});
 		});
 	});

@@ -56,11 +56,11 @@ function session(topic: string, expiry: number, onChain = chain): FakeSession {
 	};
 }
 
-function payment() {
+function payment(amount = 0) {
 	return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
 		sender: account.addr,
 		receiver: account.addr,
-		amount: 0,
+		amount,
 		suggestedParams: {
 			fee: 1000,
 			minFee: 1000,
@@ -78,7 +78,8 @@ function fakeClient(sessions: FakeSession[]) {
 	const kv = new Map<string, unknown>();
 	for (const s of sessions) kv.set(`${NS_KEY}${s.topic}`, s.namespaces);
 	const events = new EventEmitter();
-	let pending: FakeSession | null = null;
+	let approved: FakeSession | null = null;
+	const waiting: ((s: FakeSession) => void)[] = [];
 	const client = {
 		session: {
 			getAll: () => [...store.values()],
@@ -112,17 +113,20 @@ function fakeClient(sessions: FakeSession[]) {
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			store.delete(topic);
 		}),
-		// Pairing approval: the next connect() settles with the session queued by approveNext().
+		// Each connect() has its own link. Its approval settles with the session queued by
+		// approveNext(), else once a test passes a session to its entry in `waiting`.
 		connect: vi.fn(async () => ({
-			uri: 'wc:test@2',
+			uri: `wc:test${client.connect.mock.calls.length}@2`,
 			approval: async () => {
-				const s = pending!;
+				const s = approved ?? (await new Promise<FakeSession>((resolve) => waiting.push(resolve)));
+				approved = null;
 				store.set(s.topic, s);
 				return s;
 			}
 		})),
+		waiting,
 		approveNext(s: FakeSession) {
-			pending = s;
+			approved = s;
 		},
 		/**
 		 * Delete or expire a session the way sign-client does: drop it, then emit. A peer
@@ -142,6 +146,8 @@ function fakeClient(sessions: FakeSession[]) {
 		emit(event: string, payload: unknown) {
 			events.emit(event, payload);
 		},
+		/** The wallet changed the session: like sign-client, the store gets a new object. */
+		update: (s: FakeSession) => void store.set(s.topic, s),
 		topics: () => [...store.keys()],
 		kv
 	};
@@ -220,6 +226,9 @@ describe('WalletConnectAdapter restored sessions', () => {
 		await voi.signTransactions([[payment()]]);
 		expect(requestedTopic(client)).toBe(internals(voi).session.topic);
 		expect(requestedTopic(client)).toBe('voi');
+		// The provider still holds the session it started with
+		await biatec.signTransactions([[payment()]]);
+		expect(requestedTopic(client)).toBe('biatec');
 	});
 
 	it('restores the newest unrecorded session for the sole claim and prunes the rest', async () => {
@@ -672,6 +681,21 @@ describe('WalletConnectAdapter restored sessions', () => {
 		]);
 	});
 
+	it('sends no group when a transaction of a later group is not signed', async () => {
+		localStorage.setItem('wc-session-owner-voiwallet', 'voiwallet');
+		const client = fakeClient([session('only', 1000)]);
+		const adapter = await adapterOn(client);
+		const sendRawTransaction = vi.fn(() => ({ do: async () => Promise.reject(new Error('sent')) }));
+		internals(adapter).config.algodClient = { sendRawTransaction };
+		const signed = Buffer.from(payment(1).signTxn(account.sk)).toString('base64');
+		client.request.mockResolvedValueOnce([signed, null] as unknown as string[]);
+
+		await expect(adapter.signAndSendTransactions([[payment(1)], [payment(2)]])).rejects.toThrow(
+			'did not sign'
+		);
+		expect(sendRawTransaction).not.toHaveBeenCalled();
+	});
+
 	it('rejects authenticate when WalletConnect returns a null signature', async () => {
 		localStorage.setItem('wc-session-owner-voiwallet', 'voiwallet');
 		const client = fakeClient([session('only', 1000)]);
@@ -702,14 +726,6 @@ describe('WalletConnectAdapter restored sessions', () => {
 });
 
 describe('WalletConnectAdapter pairing URI', () => {
-	const rejectNextPairing = (client: Client) =>
-		client.connect.mockImplementationOnce(async () => ({
-			uri: 'wc:test@2',
-			approval: async () => {
-				throw new Error('Pairing rejected');
-			}
-		}));
-
 	it('shows a later pairing URI only in the scope of the adapter that is connecting', async () => {
 		const seen: Record<string, WalletConnectModalEvent[]> = { a: [], b: [] };
 		const off = ['a', 'b'].map((scope) => onWalletConnectModal((e) => seen[scope].push(e), scope));
@@ -724,27 +740,160 @@ describe('WalletConnectAdapter pairing URI', () => {
 			await b.connect();
 			expect(seen.a).toEqual([]);
 			expect(seen.b.filter((e) => e.type === 'show')).toEqual([
-				{ type: 'show', uri: 'wc:test@2', walletName: b.name }
+				{ type: 'show', uri: 'wc:test2@2', walletName: b.name }
 			]);
 		} finally {
 			off.forEach((f) => f());
 		}
 	});
 
-	it('stops showing pairing URIs to an adapter whose connect failed', async () => {
-		const seen: WalletConnectModalEvent[] = [];
-		const off = onWalletConnectModal((e) => seen.push(e), 'a');
+	it('keeps the links and sessions of two overlapping connections apart', async () => {
+		const seen: Record<string, WalletConnectModalEvent[]> = { a: [], b: [] };
+		const off = ['a', 'b'].map((scope) => onWalletConnectModal((e) => seen[scope].push(e), scope));
 		try {
 			const client = fakeClient([]);
 			const a = await adapterOn(client, 'voiwallet', { scope: 'a' });
-			rejectNextPairing(client);
-			await expect(a.connect()).rejects.toThrow('Pairing rejected');
-			seen.length = 0;
-			internals(a).provider.events.emit('display_uri', 'wc:later@2');
-			expect(seen).toEqual([]);
+			const b = await adapterOn(client, 'biatec', { scope: 'b' });
+			const connecting = [a.connect(), b.connect()];
+			await vi.waitFor(() => expect(client.waiting).toHaveLength(2));
+			expect(seen).toEqual({
+				a: [{ type: 'show', uri: 'wc:test1@2', walletName: a.name }],
+				b: [{ type: 'show', uri: 'wc:test2@2', walletName: b.name }]
+			});
+
+			client.waiting[0](session('A', 1000));
+			client.waiting[1](session('B', 2000));
+			await Promise.all(connecting);
+			for (const [adapter, topic] of [
+				[a, 'A'],
+				[b, 'B']
+			] as const) {
+				await adapter.signTransactions([[payment()]]);
+				expect(requestedTopic(client)).toBe(topic);
+			}
+		} finally {
+			off.forEach((f) => f());
+		}
+	});
+});
+
+describe('WalletConnectAdapter with an older link still open', () => {
+	/** Voi Wallet started twice: `old` is the first connection, whose link stayed open. */
+	async function connectedTwice() {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client);
+		const old = adapter.connect().catch((e: Error) => e.message);
+		await vi.waitFor(() => expect(client.waiting).toHaveLength(1));
+		const connecting = adapter.connect();
+		await vi.waitFor(() => expect(client.waiting).toHaveLength(2));
+		client.waiting[1](session('new', 2000));
+		await connecting;
+		return { client, adapter, old };
+	}
+
+	it('ends a session approved on the older link and keeps the current one', async () => {
+		const { client, adapter, old } = await connectedTwice();
+		client.waiting[0](session('old', 1000));
+		expect(await old).toContain('replaced');
+		expect(client.topics()).toEqual(['new']);
+		await adapter.signTransactions([[payment()]]);
+		expect(requestedTopic(client)).toBe('new');
+		expect((await adapterOn(reloaded(client))).isConnected()).toBe(true);
+	});
+
+	it('keeps the current session recorded when the older link fails', async () => {
+		const client = fakeClient([]);
+		let fail = (_error: Error) => {};
+		client.connect.mockImplementationOnce(async () => ({
+			uri: 'wc:old@2',
+			approval: () => new Promise<FakeSession>((_, reject) => (fail = reject))
+		}));
+		const adapter = await adapterOn(client);
+		const old = adapter.connect().catch((e: Error) => e.message);
+		await vi.waitFor(() => expect(client.connect).toHaveBeenCalledOnce());
+		client.approveNext(session('new', 2000));
+		await adapter.connect();
+		fail(new Error('Pairing rejected'));
+		expect(await old).toBe('Pairing rejected');
+		expect((await adapterOn(reloaded(client))).isConnected()).toBe(true);
+	});
+
+	it("does not hide another wallet's link in the same scope", async () => {
+		const seen: WalletConnectModalEvent[] = [];
+		const off = onWalletConnectModal((e) => seen.push(e));
+		try {
+			const client = fakeClient([]);
+			const voi = await adapterOn(client, 'voiwallet');
+			const biatec = await adapterOn(client, 'biatec');
+			const first = voi.connect();
+			await vi.waitFor(() => expect(client.waiting).toHaveLength(1));
+			const second = biatec.connect();
+			await vi.waitFor(() => expect(client.waiting).toHaveLength(2));
+			client.waiting[0](session('voi', 1000));
+			await first;
+			expect(seen.map((e) => e.type)).toEqual(['show', 'show']);
+			client.waiting[1](session('biatec', 2000));
+			await second;
+			expect(seen.map((e) => e.type)).toEqual(['show', 'show', 'hide']);
 		} finally {
 			off();
 		}
+	});
+
+	it('signs only for an account that the session holds now', async () => {
+		const { client, adapter } = await connectedTwice();
+		const added = algosdk.generateAccount().addr.toString();
+		const signFor = (signer: string) => adapter.signTransactions([[payment()]], { signer });
+		await expect(signFor(added)).rejects.toThrow(added);
+		expect(client.request).not.toHaveBeenCalled();
+
+		// The wallet replaces the accounts of the session
+		const updated = session('new', 2000);
+		updated.namespaces.algorand.accounts = [`${chain}:${added}`];
+		client.update(updated);
+		await signFor(added);
+		expect(client.request).toHaveBeenCalledOnce();
+		await expect(signFor(account.addr.toString())).rejects.toThrow('disconnected');
+	});
+
+	it('shows no link when it is disconnected while it starts', async () => {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client, 'voiwallet', { restore: false });
+		const connecting = adapter.connect().catch((e: Error) => e.message);
+		await adapter.disconnect();
+		expect(await connecting).toContain('canceled');
+		expect(client.connect).not.toHaveBeenCalled();
+	});
+
+	it('does not restore a disconnected session whose removal failed during a new connect', async () => {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client);
+		client.approveNext(session('first', 1000));
+		await adapter.connect();
+		client.disconnect.mockRejectedValue(new Error('offline'));
+		const disconnecting = adapter.disconnect();
+		void adapter.connect();
+		await disconnecting;
+		await vi.waitFor(() => expect(client.waiting).toHaveLength(1));
+		expect((await adapterOn(reloaded(client))).isConnected()).toBe(false);
+	});
+
+	it('keeps a connection made while the disconnect before it is slow', async () => {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client);
+		client.approveNext(session('first', 1000));
+		await adapter.connect();
+
+		let finish = () => {};
+		client.disconnect.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+		const disconnecting = adapter.disconnect();
+		client.approveNext(session('second', 2000));
+		await adapter.connect();
+		finish();
+		await disconnecting;
+		await adapter.signTransactions([[payment()]]);
+		expect(requestedTopic(client)).toBe('second');
+		expect((await adapterOn(reloaded(client))).isConnected()).toBe(true);
 	});
 });
 
@@ -752,7 +901,7 @@ describe('WalletConnectAdapter handlers sharing a scope', () => {
 	const shows = (events: WalletConnectModalEvent[]) => events.filter((e) => e.type === 'show');
 	const showOf = (adapter: WalletConnectAdapter) => ({
 		type: 'show',
-		uri: 'wc:test@2',
+		uri: 'wc:test1@2',
 		walletName: adapter.name
 	});
 

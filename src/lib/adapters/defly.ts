@@ -61,13 +61,13 @@ export class DeflyWalletAdapter extends BaseWalletAdapter {
 
 	async signTransactions(
 		transactions: Transaction[][],
-		_options?: SigningOptions
+		options?: SigningOptions
 	): Promise<Uint8Array[]> {
 		if (!this.session) {
 			throw new Error('Defly adapter not initialized');
 		}
 
-		return await this.session.sign(transactions);
+		return await this.session.sign(transactions, options?.signer);
 	}
 }
 

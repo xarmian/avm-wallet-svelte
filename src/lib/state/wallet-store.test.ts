@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Cookies from 'js-cookie';
 import { createWalletStore } from './wallet-store.svelte.js';
 import type { ConnectedAccount } from './types.js';
@@ -19,6 +19,7 @@ beforeEach(() => {
 	localStorage.clear();
 	Object.keys(Cookies.get()).forEach((name) => Cookies.remove(name));
 });
+afterEach(() => vi.restoreAllMocks());
 
 it('only auto-selects when nothing is selected and preserves a user selection on add', () => {
 	const store = createWalletStore('selection-add');
@@ -224,4 +225,38 @@ it('decides which tokens to remove from the saved accounts, not from what this t
 	// Still listed here, but no longer signed in
 	expect(stale.accounts).toEqual([account('B', 'lute')]);
 	expect(stale.selectedAccount).toEqual(account('B', 'lute'));
+});
+
+it.each<[string, (store: ReturnType<typeof createWalletStore>) => void]>([
+	['the account is removed', (store) => store.removeAccount('pera', 'A')],
+	[
+		'its wallet is removed and connected again',
+		(store) => {
+			store.removeAccount('pera');
+			store.addAccounts([account('A')]);
+		}
+	],
+	['the account is signed out', (store) => store.logout('pera', 'A')],
+	[
+		'another tab reset the store',
+		(store) => {
+			createWalletStore('late-token').reset();
+			expect(store.hasAccounts).toBe(true);
+		}
+	]
+])('does not sign in with a token that arrives after %s', (_, change) => {
+	const store = createWalletStore('late-token');
+	const setCookie = vi.spyOn(Cookies, 'set');
+	store.addAccounts([account('A')]);
+	const finishSignIn = store.beginSignIn('pera', 'A');
+	change(store);
+	expect(finishSignIn('token-a')).toBe(false);
+	expect(setCookie).not.toHaveBeenCalled();
+	expect(store.authenticatedAccounts).toEqual([]);
+
+	// A new attempt counts
+	store.addAccounts([account('A')]);
+	expect(store.beginSignIn('pera', 'A')('token-a')).toBe(true);
+	expect(setCookie).toHaveBeenCalledOnce();
+	expect(store.accounts).toEqual([{ ...account('A'), authenticated: true }]);
 });
