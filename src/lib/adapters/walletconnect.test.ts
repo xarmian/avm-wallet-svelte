@@ -146,6 +146,8 @@ function fakeClient(sessions: FakeSession[]) {
 		emit(event: string, payload: unknown) {
 			events.emit(event, payload);
 		},
+		/** The wallet changed the session: like sign-client, the store gets a new object. */
+		update: (s: FakeSession) => void store.set(s.topic, s),
 		topics: () => [...store.keys()],
 		kv
 	};
@@ -838,11 +840,47 @@ describe('WalletConnectAdapter with an older link still open', () => {
 		}
 	});
 
-	it('sends nothing for a signer the session does not hold', async () => {
+	it('signs only for an account that the session holds now', async () => {
 		const { client, adapter } = await connectedTwice();
-		const signer = algosdk.generateAccount().addr.toString();
-		await expect(adapter.signTransactions([[payment()]], { signer })).rejects.toThrow(signer);
+		const added = algosdk.generateAccount().addr.toString();
+		const signFor = (signer: string) => adapter.signTransactions([[payment()]], { signer });
+		await expect(signFor(added)).rejects.toThrow(added);
 		expect(client.request).not.toHaveBeenCalled();
+
+		// The wallet replaces the accounts of the session
+		const updated = session('new', 2000);
+		updated.namespaces.algorand.accounts = [`${chain}:${added}`];
+		client.update(updated);
+		await signFor(added);
+		expect(client.request).toHaveBeenCalledOnce();
+		await expect(signFor(account.addr.toString())).rejects.toThrow('disconnected');
+	});
+
+	it('shows no link when it is disconnected while it starts', async () => {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client, 'voiwallet', { restore: false });
+		const connecting = adapter.connect().catch((e: Error) => e.message);
+		await adapter.disconnect();
+		expect(await connecting).toContain('canceled');
+		expect(client.connect).not.toHaveBeenCalled();
+	});
+
+	it('keeps a connection made while the disconnect before it is slow', async () => {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client);
+		client.approveNext(session('first', 1000));
+		await adapter.connect();
+
+		let finish = () => {};
+		client.disconnect.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+		const disconnecting = adapter.disconnect();
+		client.approveNext(session('second', 2000));
+		await adapter.connect();
+		finish();
+		await disconnecting;
+		await adapter.signTransactions([[payment()]]);
+		expect(requestedTopic(client)).toBe('second');
+		expect((await adapterOn(reloaded(client))).isConnected()).toBe(true);
 	});
 });
 

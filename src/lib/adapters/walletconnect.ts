@@ -792,6 +792,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			throw new Error('WalletConnect is only available in browser environments');
 		}
 
+		const attempt = ++this.attempt;
 		await this.ensureInitialized();
 
 		if (!this.provider) {
@@ -803,7 +804,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			return this._accounts;
 		}
 
-		const attempt = ++this.attempt;
+		if (attempt !== this.attempt) throw new Error(REPLACED);
 
 		// Remove this adapter's recorded session so a reconnect leaves exactly one.
 		// Sessions recorded by other adapters or scopes, or quarantined, are left alone.
@@ -914,7 +915,9 @@ export class WalletConnectAdapter implements WalletAdapter {
 	}
 
 	async disconnect(): Promise<void> {
-		this.attempt++;
+		const attempt = ++this.attempt;
+		this.hideLink();
+
 		// Before a restore there is no provider yet; initialize so a recorded session is removed
 		if (BROWSER && !this.provider && localStorage.getItem(this.sessionTopicKey)) {
 			await this.ensureInitialized().catch(() => {});
@@ -927,16 +930,19 @@ export class WalletConnectAdapter implements WalletAdapter {
 			const mine = localStorage.getItem(this.sessionTopicKey);
 			if (mine && this.isStored(mine)) topic = mine;
 		}
+		// Forget it before the removal, which can be slow: a connect() meanwhile starts anew
+		this.session = null;
+		this._accounts = [];
 		// Without a provider (its init did not complete) the removal is still pending
 		const removed =
 			!topic || (!!this.provider?.client && (await this.removeTopic(topic, 'User disconnected')));
 
+		// A connection started meanwhile has taken over the record
+		if (attempt !== this.attempt) return;
+
 		// Keep the topic recorded while its session is still stored, so connect() retries
 		if (!removed) localStorage.setItem(this.sessionTopicKey, topic!);
-		this.session = null;
-		this._accounts = [];
 		this.clearPersistedSession(!removed);
-		this.hideLink();
 	}
 
 	isConnected(): boolean {
@@ -960,8 +966,14 @@ export class WalletConnectAdapter implements WalletAdapter {
 		}
 
 		const signer = options?.signer;
-		if (signer !== undefined && !this._accounts.some((a) => a.address === signer)) {
-			throw new SignerDisconnectedError(signer, this.id);
+		if (signer !== undefined) {
+			// The wallet can change the accounts of a session; the store has the current ones
+			const topic = this.session.topic;
+			const current = this.storedSessions()?.find((s) => s.topic === topic) ?? this.session;
+			const held = this.extractAccounts(current.namespaces['algorand']?.accounts ?? []);
+			if (!held.some((a) => a.address === signer)) {
+				throw new SignerDisconnectedError(signer, this.id);
+			}
 		}
 
 		// Prepare transactions for signing
