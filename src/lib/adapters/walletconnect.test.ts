@@ -865,6 +865,19 @@ describe('WalletConnectAdapter with an older link still open', () => {
 		expect(client.connect).not.toHaveBeenCalled();
 	});
 
+	it('does not restore a disconnected session whose removal failed during a new connect', async () => {
+		const client = fakeClient([]);
+		const adapter = await adapterOn(client);
+		client.approveNext(session('first', 1000));
+		await adapter.connect();
+		client.disconnect.mockRejectedValue(new Error('offline'));
+		const disconnecting = adapter.disconnect();
+		void adapter.connect();
+		await disconnecting;
+		await vi.waitFor(() => expect(client.waiting).toHaveLength(1));
+		expect((await adapterOn(reloaded(client))).isConnected()).toBe(false);
+	});
+
 	it('keeps a connection made while the disconnect before it is slow', async () => {
 		const client = fakeClient([]);
 		const adapter = await adapterOn(client);

@@ -933,16 +933,16 @@ export class WalletConnectAdapter implements WalletAdapter {
 		// Forget it before the removal, which can be slow: a connect() meanwhile starts anew
 		this.session = null;
 		this._accounts = [];
+		// Marked as a pending removal first, so no reload restores it, however this one ends
+		if (topic) localStorage.setItem(this.sessionTopicKey, topic);
+		this.clearPersistedSession(!!topic);
 		// Without a provider (its init did not complete) the removal is still pending
 		const removed =
 			!topic || (!!this.provider?.client && (await this.removeTopic(topic, 'User disconnected')));
 
-		// A connection started meanwhile has taken over the record
-		if (attempt !== this.attempt) return;
-
-		// Keep the topic recorded while its session is still stored, so connect() retries
-		if (!removed) localStorage.setItem(this.sessionTopicKey, topic!);
-		this.clearPersistedSession(!removed);
+		// The topic stays recorded while its session is still stored, so connect() retries. A
+		// connection started meanwhile takes care of the record itself.
+		if (removed && attempt === this.attempt) this.clearPersistedSession();
 	}
 
 	isConnected(): boolean {
