@@ -33,8 +33,8 @@ export interface SigningOptions {
 	/** Auth address for rekeyed accounts */
 	authAddr?: string;
 	/**
-	 * Address the request is for. When given, an adapter that can follow a replaced session
-	 * sends nothing unless the wallet holds this account.
+	 * Address the request is for. When given, the Pera, Defly and WalletConnect adapters send
+	 * nothing unless the connected wallet holds this account.
 	 */
 	signer?: string;
 }

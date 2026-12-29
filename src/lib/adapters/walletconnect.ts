@@ -20,6 +20,7 @@ interface WCSession {
 import algosdk from 'algosdk';
 import { BROWSER } from 'esm-env';
 import { decodeBase64, encodeBase64 } from '../base64.js';
+import { SignerDisconnectedError } from '../signing.js';
 import { sendSignedGroups } from './send-signed.js';
 import type {
 	WalletAdapter,
@@ -61,6 +62,10 @@ export type SessionStateEvent =
 type Subscription<H> = { handler: H };
 const modalHandlers = new Map<string, Set<Subscription<WalletConnectModalHandler>>>();
 const sessionStateHandlers = new Map<string, Set<Subscription<SessionStateHandler>>>();
+const REPLACED = 'This connection was replaced or canceled';
+
+/** The adapter whose pairing link each scope showed last. */
+const linkOwners = new Map<string, WalletConnectAdapter>();
 
 /**
  * Add a subscription to its scope. The returned unsubscribe removes only that subscription
@@ -294,6 +299,8 @@ export class WalletConnectAdapter implements WalletAdapter {
 	private initialized = false;
 	private initPromise: Promise<void> | null = null;
 	private scopeId = 'default';
+	/** Counts connections. A new one, or a disconnect, ends the claim of those before it. */
+	private attempt = 0;
 
 	constructor(variant: 'walletconnect' | 'biatec' | 'voiwallet' = 'walletconnect') {
 		this.id = variant;
@@ -796,9 +803,12 @@ export class WalletConnectAdapter implements WalletAdapter {
 			return this._accounts;
 		}
 
+		const attempt = ++this.attempt;
+
 		// Remove this adapter's recorded session so a reconnect leaves exactly one.
 		// Sessions recorded by other adapters or scopes, or quarantined, are left alone.
 		await this.removeOwnedSessions();
+		if (attempt !== this.attempt) throw new Error(REPLACED);
 		this.session = null;
 		this._accounts = [];
 		this.chainId = this.configChainId;
@@ -823,16 +833,26 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 		try {
 			const { uri, approval } = await provider.client.connect(connectParams);
-			if (uri) {
+			if (uri && attempt === this.attempt) {
+				linkOwners.set(this.scopeId, this);
 				emit(modalHandlers, this.scopeId, { type: 'show', uri, walletName: this.name });
 			}
 			const sessionData = await approval();
 
 			// Hide modal after connection attempt
-			emit(modalHandlers, this.scopeId, { type: 'hide' });
+			if (attempt === this.attempt) this.hideLink();
 
 			if (!sessionData) {
 				throw new Error('Failed to establish WalletConnect session');
+			}
+
+			// A link stays open on the phone after its dialog closes. Approved after a newer
+			// connection or a disconnect, its session is ended and never replaces the current one.
+			if (attempt !== this.attempt) {
+				await disconnectTopic(provider, sessionData.topic, 'Connection replaced').catch(() =>
+					this.quarantineTopics([sessionData.topic])
+				);
+				throw new Error(REPLACED);
 			}
 			lastPairedTopics.set(provider, sessionData.topic);
 
@@ -859,10 +879,22 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 			return this._accounts;
 		} catch (error) {
-			emit(modalHandlers, this.scopeId, { type: 'hide' });
-			this.clearPersistedSession(keepTopic);
+			if (attempt === this.attempt) {
+				this.hideLink();
+				// Another tab may have recorded a new session meanwhile: keep it
+				if (localStorage.getItem(this.sessionTopicKey) === pending) {
+					this.clearPersistedSession(keepTopic);
+				}
+			}
 			throw error;
 		}
+	}
+
+	/** Hide the pairing link, unless the scope shows another adapter's. */
+	private hideLink(): void {
+		if (linkOwners.get(this.scopeId) !== this) return;
+		linkOwners.delete(this.scopeId);
+		emit(modalHandlers, this.scopeId, { type: 'hide' });
 	}
 
 	async reconnect(): Promise<WalletAccount[] | null> {
@@ -882,6 +914,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 	}
 
 	async disconnect(): Promise<void> {
+		this.attempt++;
 		// Before a restore there is no provider yet; initialize so a recorded session is removed
 		if (BROWSER && !this.provider && localStorage.getItem(this.sessionTopicKey)) {
 			await this.ensureInitialized().catch(() => {});
@@ -903,7 +936,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 		this.session = null;
 		this._accounts = [];
 		this.clearPersistedSession(!removed);
-		emit(modalHandlers, this.scopeId, { type: 'hide' });
+		this.hideLink();
 	}
 
 	isConnected(): boolean {
@@ -912,7 +945,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 	async signTransactions(
 		transactions: Transaction[][],
-		_options?: SigningOptions
+		options?: SigningOptions
 	): Promise<Uint8Array[]> {
 		await this.ensureInitialized();
 
@@ -924,6 +957,11 @@ export class WalletConnectAdapter implements WalletAdapter {
 		const isValid = await this.validateSession();
 		if (!isValid) {
 			throw new Error('WalletConnect session is no longer active. Please reconnect.');
+		}
+
+		const signer = options?.signer;
+		if (signer !== undefined && !this._accounts.some((a) => a.address === signer)) {
+			throw new SignerDisconnectedError(signer, this.id);
 		}
 
 		// Prepare transactions for signing
@@ -989,7 +1027,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 			note
 		});
 
-		const signed = await this.signTransactions([[authTx]]);
+		const signed = await this.signTransactions([[authTx]], { signer: address });
 
 		if (!signed[0]?.length) {
 			throw new Error('Failed to sign authentication transaction');
@@ -1032,6 +1070,9 @@ export class WalletConnectAdapter implements WalletAdapter {
 	 * Removes event listeners but preserves the shared provider.
 	 */
 	async destroy(): Promise<void> {
+		this.attempt++;
+		this.hideLink();
+
 		// Remove our event listeners from the shared provider
 		if (this.provider) {
 			this.provider.client?.off('session_delete', this.handleSessionDelete);

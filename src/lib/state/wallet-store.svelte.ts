@@ -316,15 +316,17 @@ export function createWalletStore(scopeId = 'default') {
 		 * is no longer listed, or was removed or signed out since the sign-in began.
 		 */
 		beginSignIn(walletId: WalletId, address: string): (token: string) => boolean {
+			const isListed = (list: SavedAccount[]) =>
+				list.some((a) => a.walletId === walletId && a.address === address);
+			// Not saved when storage is out of reach. Else another tab can remove it there.
+			const isSaved = () => isListed(loadPersistedState()?.accounts ?? []);
 			const begun = signInEndings(walletId, address);
+			const wasSaved = isSaved();
 			return (token) => {
-				const isListed = (list: SavedAccount[]) =>
-					list.some((a) => a.walletId === walletId && a.address === address);
-				const saved = loadPersistedState()?.accounts;
 				if (
 					signInEndings(walletId, address) !== begun ||
 					!isListed(accounts) ||
-					(saved && !isListed(saved))
+					(wasSaved && !isSaved())
 				) {
 					return false;
 				}

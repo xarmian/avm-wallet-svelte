@@ -236,7 +236,14 @@ it.each<[string, (store: ReturnType<typeof createWalletStore>) => void]>([
 			store.addAccounts([account('A')]);
 		}
 	],
-	['the account is signed out', (store) => store.logout('pera', 'A')]
+	['the account is signed out', (store) => store.logout('pera', 'A')],
+	[
+		'another tab reset the store',
+		(store) => {
+			createWalletStore('late-token').reset();
+			expect(store.hasAccounts).toBe(true);
+		}
+	]
 ])('does not sign in with a token that arrives after %s', (_, change) => {
 	const store = createWalletStore('late-token');
 	const setCookie = vi.spyOn(Cookies, 'set');
@@ -248,7 +255,7 @@ it.each<[string, (store: ReturnType<typeof createWalletStore>) => void]>([
 	expect(store.authenticatedAccounts).toEqual([]);
 
 	// A new attempt counts
-	if (!store.hasAccounts) store.addAccounts([account('A')]);
+	store.addAccounts([account('A')]);
 	expect(store.beginSignIn('pera', 'A')('token-a')).toBe(true);
 	expect(setCookie).toHaveBeenCalledOnce();
 	expect(store.accounts).toEqual([{ ...account('A'), authenticated: true }]);
