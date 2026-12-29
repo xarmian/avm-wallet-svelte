@@ -158,15 +158,21 @@ it('shows the WalletConnect modal in a scope after another wallet on it unmounts
 	const { uiState, registry } = getScope(props.scope)!;
 	const adapter = new WalletConnectAdapter('voiwallet');
 	adapter.setScopeId(props.scope);
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const showUri = (uri: string) => (adapter as any).handleDisplayUri(uri);
+	// A pairing that waits for approval
+	const pairing = { uri: 'wc:after@2', approval: () => new Promise(() => {}) };
+	Object.assign(adapter, {
+		initialized: true,
+		provider: { client: { connect: async () => pairing } }
+	});
 	const first = render(Web3Wallet, { props });
 	render(Web3Wallet, { props });
 	// Each wallet subscribes to modal events just before it restores sessions.
 	await vi.waitFor(() => expect(registry.reconnectAll).toHaveBeenCalledTimes(2));
 	first.unmount();
-	showUri('wc:after@2');
-	expect(uiState.wcModal).toEqual({ show: true, uri: 'wc:after@2', walletName: adapter.name });
+	void adapter.connect();
+	await vi.waitFor(() =>
+		expect(uiState.wcModal).toEqual({ show: true, uri: 'wc:after@2', walletName: adapter.name })
+	);
 });
 
 it('hides the modal picker behind the WalletConnect dialog and restores it afterward', async () => {
