@@ -86,6 +86,19 @@ describe('LuteWalletAdapter.signTransactions', () => {
 	});
 });
 
+describe('LuteWalletAdapter.signAndSendTransactions', () => {
+	it('sends nothing when one transaction of a group is not signed', async () => {
+		const t1 = payment(1);
+		const t2 = payment(2);
+		const { adapter } = adapterReturning([t1.signTxn(a.sk), null]);
+		const sendRawTransaction = vi.fn(() => ({ do: async () => Promise.reject(new Error('sent')) }));
+		(adapter as unknown as { config: unknown }).config = { algodClient: { sendRawTransaction } };
+
+		await expect(adapter.signAndSendTransactions([[t1, t2]])).rejects.toThrow('did not sign');
+		expect(sendRawTransaction).not.toHaveBeenCalled();
+	});
+});
+
 describe('LuteWalletAdapter.authenticate', () => {
 	it('rejects when lute-connect returns a null signature', async ({ onTestFinished }) => {
 		const { adapter } = adapterReturning([null]);

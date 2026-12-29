@@ -56,11 +56,11 @@ function session(topic: string, expiry: number, onChain = chain): FakeSession {
 	};
 }
 
-function payment() {
+function payment(amount = 0) {
 	return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
 		sender: account.addr,
 		receiver: account.addr,
-		amount: 0,
+		amount,
 		suggestedParams: {
 			fee: 1000,
 			minFee: 1000,
@@ -670,6 +670,21 @@ describe('WalletConnectAdapter restored sessions', () => {
 			signed,
 			signed
 		]);
+	});
+
+	it('sends no group when a transaction of a later group is not signed', async () => {
+		localStorage.setItem('wc-session-owner-voiwallet', 'voiwallet');
+		const client = fakeClient([session('only', 1000)]);
+		const adapter = await adapterOn(client);
+		const sendRawTransaction = vi.fn(() => ({ do: async () => Promise.reject(new Error('sent')) }));
+		internals(adapter).config.algodClient = { sendRawTransaction };
+		const signed = Buffer.from(payment(1).signTxn(account.sk)).toString('base64');
+		client.request.mockResolvedValueOnce([signed, null] as unknown as string[]);
+
+		await expect(adapter.signAndSendTransactions([[payment(1)], [payment(2)]])).rejects.toThrow(
+			'did not sign'
+		);
+		expect(sendRawTransaction).not.toHaveBeenCalled();
 	});
 
 	it('rejects authenticate when WalletConnect returns a null signature', async () => {

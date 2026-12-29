@@ -20,6 +20,7 @@ interface WCSession {
 import algosdk from 'algosdk';
 import { BROWSER } from 'esm-env';
 import { decodeBase64, encodeBase64 } from '../base64.js';
+import { sendSignedGroups } from './send-signed.js';
 import type {
 	WalletAdapter,
 	WalletAdapterConfig,
@@ -955,40 +956,7 @@ export class WalletConnectAdapter implements WalletAdapter {
 		}
 
 		const signed = await this.signTransactions(transactions, options);
-
-		const txIds: string[] = [];
-		let confirmedRound = BigInt(0);
-
-		for (const group of transactions) {
-			// Match signed transactions back to original by txID
-			const groupSigned = group
-				.map((txn) => {
-					const txId = txn.txID();
-					return signed.find((signedTxn) => {
-						if (!signedTxn?.length) return false;
-						try {
-							return algosdk.decodeSignedTransaction(signedTxn).txn.txID() === txId;
-						} catch {
-							return false;
-						}
-					});
-				})
-				.filter((s): s is Uint8Array => !!s);
-
-			if (groupSigned.length === 0) {
-				throw new Error('No signed transactions matched the original group');
-			}
-
-			const { txid } = await this.config.algodClient.sendRawTransaction(groupSigned).do();
-			txIds.push(txid);
-
-			const result = await algosdk.waitForConfirmation(this.config.algodClient, txid, 4);
-			if (result.confirmedRound) {
-				confirmedRound = result.confirmedRound;
-			}
-		}
-
-		return { txIds, confirmedRound };
+		return sendSignedGroups(this.config.algodClient, transactions, signed);
 	}
 
 	async authenticate(address: string): Promise<string> {
