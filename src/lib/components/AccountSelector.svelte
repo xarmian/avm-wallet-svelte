@@ -96,8 +96,9 @@
 				throw new Error('Wallet does not support authentication');
 			}
 
-			const token = await adapter.authenticate(account.address);
-			walletStore.setAuthenticated(account.walletId, account.address, token);
+			// A token that arrives after the account was removed or signed out is ignored
+			const finishSignIn = walletStore.beginSignIn(account.walletId, account.address);
+			finishSignIn(await adapter.authenticate(account.address));
 		} catch (error) {
 			console.error('Sign-in failed:', error);
 			uiStore.setAuthError(error instanceof Error ? error.message : 'Sign-in failed');

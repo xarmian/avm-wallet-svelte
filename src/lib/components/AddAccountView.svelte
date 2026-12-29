@@ -69,22 +69,29 @@
 			// Add accounts to store
 			walletStore.addAccounts(connectedAccounts);
 
+			const firstAccount = connectedAccounts[0];
+
 			// Auto sign-in if enabled and wallet supports it
 			if (autoSignIn && adapter.authenticate && !wallet.isWatchOnly) {
 				try {
 					// Sign in the first account
-					const firstAccount = connectedAccounts[0];
-					const token = await adapter.authenticate(firstAccount.address);
-					walletStore.setAuthenticated(wallet.id, firstAccount.address, token);
+					const finishSignIn = walletStore.beginSignIn(wallet.id, firstAccount.address);
+					finishSignIn(await adapter.authenticate(firstAccount.address));
 				} catch (signInError) {
 					// Sign-in failed, but account is still connected
 					console.debug('Auto sign-in failed:', signInError);
 				}
 			}
 
-			// Select the first new account in selection mode before reporting the pick.
-			if (accountMode === 'selection') walletStore.selectAccount(connectedAccounts[0]);
-			onAccountPicked?.(connectedAccounts[0]);
+			// The account may have been removed while the sign-in waited for the wallet.
+			const isListed = walletStore.accounts.some(
+				(a) => a.walletId === wallet.id && a.address === firstAccount.address
+			);
+			if (isListed) {
+				// Select the first new account in selection mode before reporting the pick.
+				if (accountMode === 'selection') walletStore.selectAccount(firstAccount);
+				onAccountPicked?.(firstAccount);
+			}
 
 			// Close the dropdown after the pick.
 			onClose?.();
