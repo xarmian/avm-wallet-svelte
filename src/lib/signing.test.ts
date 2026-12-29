@@ -338,7 +338,7 @@ for (const method of ['signTransactions', 'signAndSendTransactions'] as const) {
 			}
 		});
 
-		it('passes only the message option to the explicit signer adapter', async () => {
+		it('passes only the message and the signer address to the explicit signer adapter', async () => {
 			const s = setup();
 			const groups = [[payment()]];
 			await s[method](groups, signer, {
@@ -348,7 +348,8 @@ for (const method of ['signTransactions', 'signAndSendTransactions'] as const) {
 				address: 'B'
 			} as { message: string });
 			expect(s.pera.signTransactions).toHaveBeenCalledWith([[expect.any(algosdk.Transaction)]], {
-				message: 'm'
+				message: 'm',
+				signer: address
 			});
 			expect(s.pera.signTransactions.mock.calls[0][0][0][0].txID()).toBe(groups[0][0].txID());
 			expect(s.defly.signTransactions).not.toHaveBeenCalled();
@@ -414,7 +415,8 @@ for (const method of ['signTransactions', 'signAndSendTransactions'] as const) {
 			mutable.walletId = 'defly';
 			expect(s.getAdapter).toHaveBeenCalledWith('pera');
 			expect(s.pera.signTransactions).toHaveBeenCalledWith([[expect.any(algosdk.Transaction)]], {
-				message: undefined
+				message: undefined,
+				signer: address
 			});
 			expect(s.pera.signTransactions.mock.calls[0][0][0][0].txID()).toBe(txn.txID());
 			expect(s.defly.signTransactions).not.toHaveBeenCalled();

@@ -1,5 +1,6 @@
 import client from '@walletconnect/client';
 import type { Transaction } from 'algosdk';
+import { SignerDisconnectedError } from '../signing.js';
 
 // A bundler hands over the class itself; Node, and the package's types, wrap it in a module.
 type WalletConnect = InstanceType<typeof client.default>;
@@ -168,17 +169,20 @@ export class MobileSession {
 		}
 	}
 
-	async sign(transactions: Transaction[][]): Promise<Uint8Array[]> {
+	/** Follows a session that was replaced. With a `signer`, only when the wallet holds it. */
+	async sign(transactions: Transaction[][], signer?: string): Promise<Uint8Array[]> {
 		const groups = transactions.map((group) => group.map((txn) => ({ txn })));
 
 		if (this.sdk.platform === 'web') {
-			await this.restore();
+			this.requireAccount(await this.restore(), signer);
 			return this.sdk.signTransaction(groups);
 		}
 
 		moveSharedSession();
 		const ended = `${this.walletName} is no longer connected. Connect it again.`;
-		if (!this.currentConnector(true)) throw new Error(ended);
+		const connector = this.currentConnector(true);
+		if (!connector) throw new Error(ended);
+		this.requireAccount(connector.accounts, signer);
 		return this.untilStopped(this.sdk.signTransaction(groups), ended);
 	}
 
@@ -195,6 +199,12 @@ export class MobileSession {
 		const cleared = this.sdk.disconnect();
 		if (shared !== null) localStorage.setItem(SHARED_KEY, shared);
 		await cleared;
+	}
+
+	private requireAccount(accounts: string[], signer?: string): void {
+		if (signer !== undefined && !accounts.includes(signer)) {
+			throw new SignerDisconnectedError(signer, this.id);
+		}
 	}
 
 	/** Waits for the phone. Neither SDK settles its promise when the session or pairing ends. */

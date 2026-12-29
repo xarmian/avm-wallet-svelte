@@ -32,6 +32,11 @@ export interface SigningOptions {
 	message?: string;
 	/** Auth address for rekeyed accounts */
 	authAddr?: string;
+	/**
+	 * Address the request is for. When given, an adapter that can follow a replaced session
+	 * sends nothing unless the wallet holds this account.
+	 */
+	signer?: string;
 }
 
 /**

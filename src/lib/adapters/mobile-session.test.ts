@@ -50,6 +50,9 @@ const bridge = vi.hoisted(() => {
 import client from '@walletconnect/client';
 import { PeraWalletAdapter } from './pera.js';
 import { DeflyWalletAdapter } from './defly.js';
+import { createWalletStore } from '../state/wallet-store.svelte.js';
+import type { WalletScope } from '../state/scope.svelte.js';
+import { createSigning, SignerDisconnectedError } from '../signing.js';
 
 type WalletConnect = InstanceType<typeof client.default>;
 const WalletConnect = client.default ?? (client as unknown as typeof client.default);
@@ -104,8 +107,8 @@ async function pair(adapter: Adapter, phoneName: string, address: string, holds 
 	return held;
 }
 
-async function sign(adapter: Adapter, account: algosdk.Account) {
-	const payment = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+function payment(account: algosdk.Account) {
+	return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
 		sender: account.addr,
 		receiver: account.addr,
 		amount: 1,
@@ -119,7 +122,10 @@ async function sign(adapter: Adapter, account: algosdk.Account) {
 			genesisID: 'test-v1'
 		}
 	});
-	const [signed] = await adapter.signTransactions([[payment]]);
+}
+
+async function sign(adapter: Adapter, account: algosdk.Account) {
+	const [signed] = await adapter.signTransactions([[payment(account)]]);
 	return new TextDecoder().decode(signed);
 }
 
@@ -241,4 +247,52 @@ it('keeps a new session when the cleanup of the old connector comes late', async
 	const page = await reload(pera);
 	expect(await page.pera.reconnect()).toEqual([{ address: peraAddress }]);
 	expect(await sign(page.pera, peraAccount)).toBe('signed by new phone');
+});
+
+/** An instance that restored `deflyAddress` before another one connected a different phone. */
+async function replacedDefly() {
+	const other = await load(DeflyWalletAdapter);
+	await pair(other, 'old phone', deflyAddress);
+	const defly = await load(DeflyWalletAdapter);
+	expect(await defly.reconnect()).toEqual([{ address: deflyAddress }]);
+	await other.disconnect();
+	await pair(other, 'new phone', peraAddress);
+	return defly;
+}
+
+it('asks no phone to sign for an account that the replaced session does not hold', async () => {
+	const defly = await replacedDefly();
+	const signer = { address: deflyAddress, walletId: 'defly' as const };
+	const walletStore = createWalletStore('replaced-session');
+	walletStore.addAccounts([{ ...signer, authenticated: false, isWatch: false }]);
+	const { signTransactions } = createSigning({
+		walletStore,
+		registry: { getAdapter: () => defly },
+		providerStore: { algodClient: null }
+	} as unknown as Pick<WalletScope, 'walletStore' | 'registry' | 'providerStore'>);
+
+	const error = await signTransactions([[payment(deflyAccount)]], signer).catch((e) => e);
+	expect(error).toBeInstanceOf(SignerDisconnectedError);
+	expect(asked).toEqual([]);
+});
+
+it('asks no phone to authenticate an account that the replaced session does not hold', async ({
+	onTestFinished
+}) => {
+	const defly = await replacedDefly();
+	const params = { genesisHash: new Uint8Array(32), genesisID: 'test-v1', minFee: 1000 };
+	(defly as unknown as { config: unknown }).config = {
+		algodClient: { getTransactionParams: () => ({ do: async () => params }) }
+	};
+	// Keep the authentication note in the same realm as the transaction.
+	const encoder = new TextEncoder();
+	const encode = encoder.encode.bind(encoder);
+	const spy = vi
+		.spyOn(TextEncoder.prototype, 'encode')
+		.mockImplementation((text) => Uint8Array.from(encode(text)));
+	onTestFinished(() => spy.mockRestore());
+
+	const error = await defly.authenticate(deflyAddress).catch((e) => e);
+	expect(error).toBeInstanceOf(SignerDisconnectedError);
+	expect(asked).toEqual([]);
 });

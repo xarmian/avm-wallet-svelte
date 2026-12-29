@@ -207,7 +207,10 @@ export function createSigning(
 			}
 		}
 
-		const signed = await adapter.signTransactions(snapshot, { message: options?.message });
+		const signed = await adapter.signTransactions(snapshot, {
+			message: options?.message,
+			signer: address
+		});
 		if (signed.length !== txIds.length) {
 			throw new SignerResultMismatchError(
 				address,

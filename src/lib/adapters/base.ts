@@ -141,7 +141,7 @@ export abstract class BaseWalletAdapter implements WalletAdapter {
 		this.requireConfig();
 		const authTx = await this.createAuthTransaction(address);
 
-		const signed = await this.signTransactions([[authTx]]);
+		const signed = await this.signTransactions([[authTx]], { signer: address });
 
 		if (!signed[0]?.length) {
 			throw new Error('Failed to sign authentication transaction');
