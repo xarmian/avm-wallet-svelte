@@ -79,6 +79,7 @@ export class KibisisWalletAdapter extends BaseWalletAdapter {
 			name
 		}));
 		if (accounts.length > 0) this.setConnected(accounts);
+		else this.clearConnected();
 		return accounts;
 	}
 

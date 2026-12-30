@@ -292,7 +292,6 @@ export function createWalletStore(scopeId = 'default') {
 			);
 
 			if (found) {
-				choices++;
 				selectedAccount = found;
 				persist();
 			}
@@ -300,8 +299,8 @@ export function createWalletStore(scopeId = 'default') {
 
 		/**
 		 * Note that the user starts to connect a wallet or picks an account. The returned function
-		 * says whether that is still their latest choice. An account that the store selects by
-		 * itself is not a choice.
+		 * says whether that is still their latest choice. Selecting an account in the store is not
+		 * a choice by itself: the store and the app also do that on their own.
 		 */
 		beginChoice(): () => boolean {
 			const choice = ++choices;
@@ -314,7 +313,6 @@ export function createWalletStore(scopeId = 'default') {
 		selectByAddress(address: string): void {
 			const found = accounts.find((a) => a.address === address);
 			if (found) {
-				choices++;
 				selectedAccount = found;
 				persist();
 			}

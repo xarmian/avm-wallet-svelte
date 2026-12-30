@@ -49,7 +49,7 @@
 		const mine = { id: wallet.id, name: wallet.name, dismissals: dismissals(wallet.name) };
 		connecting = mine;
 		// An approval can come late, after the user moved on.
-		let isCurrent = walletStore.beginChoice();
+		const isCurrent = walletStore.beginChoice();
 		walletErrors = { ...walletErrors, [wallet.id]: '' };
 
 		try {
@@ -75,11 +75,9 @@
 				networkId: providerStore.genesisId
 			}));
 
-			// Add accounts to store. The app may select one when it hears of it: not the user moving on.
-			const wasCurrent = isCurrent();
+			// Add accounts to store
 			walletStore.addAccounts(connectedAccounts);
-			if (!wasCurrent) return;
-			isCurrent = walletStore.beginChoice();
+			if (!isCurrent()) return;
 
 			const firstAccount = connectedAccounts[0];
 
@@ -88,17 +86,14 @@
 				try {
 					// Sign in the first account
 					const finishSignIn = walletStore.beginSignIn(wallet.id, firstAccount.address);
-					const token = await adapter.authenticate(firstAccount.address);
-					// Asked first, as the app may select the account when it hears of the sign-in.
-					const isStillCurrent = isCurrent();
-					finishSignIn(token);
-					if (!isStillCurrent) return;
+					finishSignIn(await adapter.authenticate(firstAccount.address));
 				} catch (signInError) {
 					// Sign-in failed, but account is still connected
 					console.debug('Auto sign-in failed:', signInError);
-					if (!isCurrent()) return;
 				}
 			}
+
+			if (!isCurrent()) return;
 
 			// The account may have been removed while the sign-in waited for the wallet.
 			const isListed = walletStore.accounts.some(

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import AccountSelector from './AccountSelector.svelte';
 import AddAccountView from './AddAccountView.svelte';
 import WalletConnectModal from './WalletConnectModal.svelte';
 import { createWalletScope, SCOPE_CONTEXT_KEY } from '../state/scope.svelte.js';
@@ -41,7 +42,7 @@ function setup() {
 	const props = { autoSignIn: true, onAccountPicked: vi.fn(), onClose: vi.fn() };
 	const dialog = render(WalletConnectModal, { context });
 	const view = render(AddAccountView, { context, props });
-	return { scope, pairings, voi, pera, props, dialog, view };
+	return { scope, context, pairings, voi, pera, props, dialog, view };
 }
 
 it('closing the QR dialog frees the other wallets', async () => {
@@ -68,7 +69,7 @@ it('closing the QR dialog frees the other wallets', async () => {
 });
 
 it('a late approval does not replace a newer selection', async () => {
-	const { scope, pairings, voi, props, dialog, view } = setup();
+	const { scope, context, pairings, voi, props, dialog, view } = setup();
 	const { walletStore } = scope;
 	const a = { address: 'A', walletId: 'pera' as const, authenticated: false, isWatch: false };
 	const b = { ...a, address: 'B' };
@@ -77,7 +78,9 @@ it('a late approval does not replace a newer selection', async () => {
 	await fireEvent.click(view.getByRole('button', { name: /Voi Wallet/ }));
 	await fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
 	view.unmount();
-	walletStore.selectAccount(b);
+	const list = render(AccountSelector, { context });
+	await fireEvent.click(list.getAllByRole('option')[1].querySelector('button')!);
+	expect(walletStore.selectedAccount).toEqual(b);
 	pairings[0].approve([{ address: 'C' }]);
 
 	await waitFor(() => expect(walletStore.accounts.map((x) => x.address)).toEqual(['A', 'B', 'C']));
