@@ -1,18 +1,12 @@
 import type { Transaction } from 'algosdk';
+import type lute from 'lute-connect';
 import { BROWSER } from 'esm-env';
 import { encodeBase64 } from '../base64.js';
 import { BaseWalletAdapter } from './base.js';
 import type { WalletAccount, SigningOptions } from './types.js';
 import luteIcon from '../icons/lute_icon.png';
 
-// Type for the dynamically imported LuteConnect
-interface LuteConnectWallet {
-	connect(genesisId: string): Promise<string[]>;
-	disconnect(): Promise<void>;
-	signTxns(
-		txns: Array<{ txn: string }>
-	): Promise<Array<Uint8Array | { blob?: Uint8Array } | null | undefined>>;
-}
+type LuteConnect = InstanceType<typeof lute.default>;
 
 // Not instanceof: bytes delivered by the extension can come from another realm.
 function isBytes(value: unknown): value is Uint8Array {
@@ -29,14 +23,15 @@ export class LuteWalletAdapter extends BaseWalletAdapter {
 	readonly icon = luteIcon;
 	readonly supportsAuth = true;
 
-	private wallet: LuteConnectWallet | null = null;
+	private wallet: LuteConnect | null = null;
 
 	protected async onInitialize(): Promise<void> {
 		if (!BROWSER) return;
 
-		const LuteConnect = await import('lute-connect');
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		this.wallet = new (LuteConnect as any).default('avm-wallet-svelte');
+		const { default: sdk } = await import('lute-connect');
+		// A bundler hands over the class itself; Node, and the package's types, wrap it in a module.
+		const LuteConnect = sdk.default ?? (sdk as unknown as typeof sdk.default);
+		this.wallet = new LuteConnect('avm-wallet-svelte');
 	}
 
 	async connect(): Promise<WalletAccount[]> {
@@ -72,11 +67,8 @@ export class LuteWalletAdapter extends BaseWalletAdapter {
 	}
 
 	async disconnect(): Promise<void> {
-		try {
-			await this.wallet?.disconnect();
-		} finally {
-			this.clearConnected();
-		}
+		// Lute keeps no session to end.
+		this.clearConnected();
 	}
 
 	async signTransactions(
@@ -96,7 +88,8 @@ export class LuteWalletAdapter extends BaseWalletAdapter {
 			txn: encodeBase64(txn.toByte())
 		}));
 
-		const result = await this.wallet.signTxns(txns);
+		const result: Array<Uint8Array | { blob?: Uint8Array } | null | undefined> =
+			await this.wallet.signTxns(txns);
 
 		// lute-connect resolves with the signed transaction bytes themselves (null for an
 		// entry it did not sign). Older wallet builds wrapped each entry as { blob }.
