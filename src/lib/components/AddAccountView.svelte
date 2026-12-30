@@ -3,7 +3,8 @@
 	import type { WalletId } from '../adapters/types.js';
 	import type { WalletInfo } from '../adapters/registry.js';
 
-	import { getContext } from 'svelte';
+	import { getContext, onMount } from 'svelte';
+	import { SignerDisconnectedError } from '../signing.js';
 	import { SCOPE_CONTEXT_KEY, type WalletScope } from '../state/scope.svelte.js';
 
 	import WalletProviderRow from './WalletProviderRow.svelte';
@@ -14,6 +15,12 @@
 	interface Props {
 		onAccountPicked?: (account: ConnectedAccount) => void;
 		accountMode?: 'selection' | 'navigation';
+		/** Current account in navigation mode. */
+		currentAccount?: Pick<ConnectedAccount, 'address' | 'walletId'> | null;
+		/** A wallet to connect again as soon as the view opens. Set to null once that starts. */
+		reconnectWalletId?: WalletId | null;
+		/** A reconnected wallet does not have the current account: show the list to pick from. */
+		onPickNeeded?: () => void;
 		autoSignIn?: boolean;
 		onBack?: () => void;
 		onClose?: () => void;
@@ -24,7 +31,10 @@
 		onBack,
 		onClose,
 		onAccountPicked,
-		accountMode = 'selection'
+		accountMode = 'selection',
+		currentAccount = null,
+		reconnectWalletId = $bindable(null),
+		onPickNeeded
 	}: Props = $props();
 
 	// Get available wallets from registry
@@ -43,7 +53,13 @@
 		onBack?.();
 	}
 
-	async function handleConnect(wallet: WalletInfo) {
+	onMount(() => {
+		const wallet = wallets.find((w) => w.id === reconnectWalletId);
+		reconnectWalletId = null;
+		if (wallet) handleConnect(wallet, true);
+	});
+
+	async function handleConnect(wallet: WalletInfo, isReconnect = false) {
 		if (busyWallet) return;
 
 		const mine = { id: wallet.id, name: wallet.name, dismissals: dismissals(wallet.name) };
@@ -69,25 +85,41 @@
 			const connectedAccounts = accounts.map((a) => ({
 				address: a.address,
 				walletId: wallet.id,
-				authenticated: false,
+				authenticated: !wallet.isWatchOnly && !!walletStore.getToken(a.address),
 				name: a.name,
 				isWatch: wallet.isWatchOnly,
 				networkId: providerStore.genesisId
 			}));
 
+			const current = accountMode === 'navigation' ? currentAccount : walletStore.selectedAccount;
+
 			// Add accounts to store
 			walletStore.addAccounts(connectedAccounts);
+			walletStore.updateConnected(wallet.id, adapter.accounts);
 			if (!isCurrent()) return;
 
-			const firstAccount = connectedAccounts[0];
+			// A reconnect keeps the current account, or leaves the choice to the user.
+			const picked = isReconnect
+				? connectedAccounts.find(
+						(a) => a.address === current?.address && a.walletId === current.walletId
+					)
+				: connectedAccounts[0];
+			if (!picked) {
+				onPickNeeded?.();
+				return;
+			}
+			const isPicked = (a: ConnectedAccount) =>
+				a.walletId === wallet.id && a.address === picked.address;
+			const isSignedIn =
+				picked.authenticated && walletStore.accounts.some((a) => isPicked(a) && a.authenticated);
 
 			// Auto sign-in if enabled and wallet supports it
-			if (autoSignIn && adapter.authenticate && !wallet.isWatchOnly) {
+			if (autoSignIn && adapter.authenticate && !wallet.isWatchOnly && !isSignedIn) {
 				try {
-					// Sign in the first account
-					const finishSignIn = walletStore.beginSignIn(wallet.id, firstAccount.address);
-					finishSignIn(await adapter.authenticate(firstAccount.address));
+					const finishSignIn = walletStore.beginSignIn(wallet.id, picked.address);
+					finishSignIn(await adapter.authenticate(picked.address));
 				} catch (signInError) {
+					if (signInError instanceof SignerDisconnectedError) walletStore.markNotConnected(picked);
 					// Sign-in failed, but account is still connected
 					console.debug('Auto sign-in failed:', signInError);
 				}
@@ -96,13 +128,10 @@
 			if (!isCurrent()) return;
 
 			// The account may have been removed while the sign-in waited for the wallet.
-			const isListed = walletStore.accounts.some(
-				(a) => a.walletId === wallet.id && a.address === firstAccount.address
-			);
-			if (isListed) {
-				// Select the first new account in selection mode before reporting the pick.
-				if (accountMode === 'selection') walletStore.selectAccount(firstAccount);
-				onAccountPicked?.(firstAccount);
+			if (walletStore.accounts.some(isPicked)) {
+				// Select the account in selection mode before reporting the pick.
+				if (accountMode === 'selection') walletStore.selectAccount(picked);
+				onAccountPicked?.(picked);
 			}
 
 			// Close the dropdown after the pick.

@@ -71,11 +71,12 @@ interface WalletAdapter {
 	readonly icon: string;
 	readonly supportsAuth: boolean;
 	readonly isWatchOnly: boolean;
+	readonly accounts?: WalletAccount[];
 
 	initialize(config: WalletAdapterConfig): Promise<void>;
 	connect(): Promise<WalletAccount[]>;
 	disconnect(): Promise<void>;
-	reconnect(): Promise<WalletAccount[] | null>;
+	reconnect(saved?: WalletAccount[]): Promise<WalletAccount[] | null>;
 	isConnected(): boolean;
 	signTransactions(transactions: Transaction[][], options?: SigningOptions): Promise<Uint8Array[]>;
 	signAndSendTransactions(

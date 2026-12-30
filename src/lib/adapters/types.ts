@@ -85,6 +85,9 @@ export interface WalletAdapter {
 	/** Whether this is a watch-only wallet type */
 	readonly isWatchOnly: boolean;
 
+	/** The accounts the adapter holds now */
+	readonly accounts?: WalletAccount[];
+
 	/**
 	 * Initialize the adapter with network configuration.
 	 * Must be called before any other methods.
@@ -104,9 +107,10 @@ export interface WalletAdapter {
 
 	/**
 	 * Attempt to reconnect using a persisted session.
+	 * @param saved - This wallet's saved accounts, for wallets that keep no session of their own
 	 * @returns Connected accounts if session exists, null otherwise
 	 */
-	reconnect(): Promise<WalletAccount[] | null>;
+	reconnect(saved?: WalletAccount[]): Promise<WalletAccount[] | null>;
 
 	/**
 	 * Check if the wallet is currently connected.

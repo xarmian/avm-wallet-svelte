@@ -296,6 +296,9 @@ export class WalletConnectAdapter implements WalletAdapter {
 	/** Chain derived from the configured genesis hash; a fresh connect always proposes it. */
 	private configChainId: string | null = null;
 	private _accounts: WalletAccount[] = [];
+	get accounts(): WalletAccount[] {
+		return this._accounts;
+	}
 	private initialized = false;
 	private initPromise: Promise<void> | null = null;
 	private scopeId = 'default';

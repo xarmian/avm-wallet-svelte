@@ -16,6 +16,8 @@
 		onSignIn?: () => void;
 		onSignOut?: () => void;
 		signingIn?: boolean;
+		/** The wallet cannot sign for this account until it is connected again. */
+		notConnected?: boolean;
 		/** Outcome of a sign-in that did not succeed, shown under the row. */
 		signInError?: { message: string; canceled: boolean } | null;
 	}
@@ -30,6 +32,7 @@
 		onSignIn,
 		onSignOut,
 		signingIn = false,
+		notConnected = false,
 		signInError = null
 	}: Props = $props();
 
@@ -69,7 +72,10 @@
 			{#if accountMode === 'navigation' && account.isWatch}
 				<span class="account-row__status">Watch only</span>
 			{/if}
-			{#if showSignInStatus && !account.isWatch}
+			{#if notConnected}
+				<span class="account-row__status">Not connected</span>
+			{/if}
+			{#if showSignInStatus && !account.isWatch && (account.authenticated || !notConnected)}
 				<span
 					class="account-row__status"
 					class:account-row__status--signed-in={account.authenticated}
@@ -98,7 +104,7 @@
 				>
 					Sign out
 				</button>
-			{:else}
+			{:else if !notConnected}
 				<button
 					type="button"
 					class="account-row__action account-row__action--signin"

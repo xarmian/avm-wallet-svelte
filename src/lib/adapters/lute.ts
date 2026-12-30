@@ -49,21 +49,23 @@ export class LuteWalletAdapter extends BaseWalletAdapter {
 
 		const config = this.requireConfig();
 
-		try {
-			const addresses = await this.wallet.connect(config.genesisId);
+		const addresses = await this.wallet.connect(config.genesisId);
 
-			const accounts = addresses.map((address) => ({ address }));
-			this.setConnected(accounts);
-			return accounts;
-		} catch (error) {
-			this.clearConnected();
-			throw error;
-		}
+		const accounts = addresses.map((address) => ({ address }));
+		this.hold(accounts);
+		return accounts;
 	}
 
-	async reconnect(): Promise<WalletAccount[] | null> {
-		// Lute doesn't have persistent sessions
-		return null;
+	async reconnect(saved: WalletAccount[] = []): Promise<WalletAccount[] | null> {
+		// Lute has no session to restore: it can sign for any account the user connected before.
+		this.hold(saved);
+		return this._accounts.length > 0 ? this._accounts : null;
+	}
+
+	/** Adds accounts to those held. Lute keeps no list per site, so earlier ones stay usable. */
+	private hold(accounts: WalletAccount[]): void {
+		const held = new Set(this._accounts.map((a) => a.address));
+		this.setConnected([...this._accounts, ...accounts.filter((a) => !held.has(a.address))]);
 	}
 
 	async disconnect(): Promise<void> {
