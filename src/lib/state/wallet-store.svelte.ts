@@ -161,6 +161,9 @@ export function createWalletStore(scopeId = 'default') {
 		return ['', walletId, `${walletId}:${address}`].reduce((n, key) => n + (endings[key] ?? 0), 0);
 	}
 
+	/** Grows whenever the user starts to connect or picks an account. */
+	let choices = 0;
+
 	return {
 		// Getters for reactive state
 		get accounts() {
@@ -289,9 +292,20 @@ export function createWalletStore(scopeId = 'default') {
 			);
 
 			if (found) {
+				choices++;
 				selectedAccount = found;
 				persist();
 			}
+		},
+
+		/**
+		 * Note that the user starts to connect a wallet or picks an account. The returned function
+		 * says whether that is still their latest choice. An account that the store selects by
+		 * itself is not a choice.
+		 */
+		beginChoice(): () => boolean {
+			const choice = ++choices;
+			return () => choice === choices;
 		},
 
 		/**
@@ -300,6 +314,7 @@ export function createWalletStore(scopeId = 'default') {
 		selectByAddress(address: string): void {
 			const found = accounts.find((a) => a.address === address);
 			if (found) {
+				choices++;
 				selectedAccount = found;
 				persist();
 			}

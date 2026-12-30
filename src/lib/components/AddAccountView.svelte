@@ -8,7 +8,7 @@
 
 	import WalletProviderRow from './WalletProviderRow.svelte';
 
-	const { walletStore, providerStore, uiState, uiStore, registry } =
+	const { walletStore, providerStore, uiState, registry } =
 		getContext<WalletScope>(SCOPE_CONTEXT_KEY);
 
 	interface Props {
@@ -48,14 +48,8 @@
 
 		const mine = { id: wallet.id, name: wallet.name, dismissals: dismissals(wallet.name) };
 		connecting = mine;
-		const isNewest = uiStore.beginConnect();
-		const selection = () => {
-			const account = walletStore.selectedAccount;
-			return account && `${account.walletId}:${account.address}`;
-		};
-		let selected = selection();
 		// An approval can come late, after the user moved on.
-		const isCurrent = () => isNewest() && selection() === selected;
+		let isCurrent = walletStore.beginChoice();
 		walletErrors = { ...walletErrors, [wallet.id]: '' };
 
 		try {
@@ -81,11 +75,11 @@
 				networkId: providerStore.genesisId
 			}));
 
-			// Add accounts to store, which selects the first one when none is selected
+			// Add accounts to store. The app may select one when it hears of it: not the user moving on.
 			const wasCurrent = isCurrent();
 			walletStore.addAccounts(connectedAccounts);
 			if (!wasCurrent) return;
-			selected = selection();
+			isCurrent = walletStore.beginChoice();
 
 			const firstAccount = connectedAccounts[0];
 
@@ -94,14 +88,17 @@
 				try {
 					// Sign in the first account
 					const finishSignIn = walletStore.beginSignIn(wallet.id, firstAccount.address);
-					finishSignIn(await adapter.authenticate(firstAccount.address));
+					const token = await adapter.authenticate(firstAccount.address);
+					// Asked first, as the app may select the account when it hears of the sign-in.
+					const isStillCurrent = isCurrent();
+					finishSignIn(token);
+					if (!isStillCurrent) return;
 				} catch (signInError) {
 					// Sign-in failed, but account is still connected
 					console.debug('Auto sign-in failed:', signInError);
+					if (!isCurrent()) return;
 				}
 			}
-
-			if (!isCurrent()) return;
 
 			// The account may have been removed while the sign-in waited for the wallet.
 			const isListed = walletStore.accounts.some(
@@ -117,7 +114,7 @@
 			onClose?.();
 		} catch (error) {
 			console.error(`Failed to connect to ${wallet.name}:`, error);
-			if (isNewest()) {
+			if (isCurrent()) {
 				walletErrors = {
 					...walletErrors,
 					[wallet.id]: error instanceof Error ? error.message : 'Connection failed'

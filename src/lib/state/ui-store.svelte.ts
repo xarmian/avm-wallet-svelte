@@ -20,8 +20,6 @@ export function createUIStore(scopeId = 'default') {
 		wcDismissals: {} as Record<string, number>
 	});
 
-	let connectAttempts = 0;
-
 	function hideWalletConnectModal(): void {
 		uiState.wcModal = { show: false, uri: '', walletName: '' };
 	}
@@ -93,12 +91,6 @@ export function createUIStore(scopeId = 'default') {
 
 		/** The connection attempt ended, so its modal goes away. */
 		hideWalletConnectModal,
-
-		/** Begin a connection attempt. The returned function says whether it is still the newest. */
-		beginConnect(): () => boolean {
-			const attempt = ++connectAttempts;
-			return () => attempt === connectAttempts;
-		},
 
 		// Close all modals
 		closeAll(): void {

@@ -54,37 +54,32 @@ export class KibisisWalletAdapter extends BaseWalletAdapter {
 		const { providerId } = this;
 		const { genesisHash } = this.requireConfig();
 
-		try {
-			const found = await this.ask<IDiscoverResult>(
-				(callback) => client.onDiscover(callback),
-				() => client.discover({ providerId }),
-				PRESENCE_LIMIT
-			);
-			if (!found) {
-				throw new Error('Kibisis was not found. It may need to be installed or enabled.');
-			}
-
-			const answer = await this.ask<IEnableResult>(
-				(callback) => client.onEnable(callback),
-				() => client.enable({ providerId, genesisHash }),
-				APPROVAL_LIMIT
-			);
-			if (!answer) throw new Error('Kibisis did not answer in time. Try again.');
-			if (answer.error) {
-				throw new Error(answer.error.message ?? 'Failed to connect Kibisis wallet');
-			}
-
-			const accounts = (answer.result?.accounts ?? []).map(({ address, name }) => ({
-				address,
-				name
-			}));
-			if (accounts.length > 0) this.setConnected(accounts);
-			else this.clearConnected();
-			return accounts;
-		} catch (error) {
-			this.clearConnected();
-			throw error;
+		// A failed attempt leaves a connection that already works alone.
+		const found = await this.ask<IDiscoverResult>(
+			(callback) => client.onDiscover(callback),
+			() => client.discover({ providerId }),
+			PRESENCE_LIMIT
+		);
+		if (!found) {
+			throw new Error('Kibisis was not found. It may need to be installed or enabled.');
 		}
+
+		const answer = await this.ask<IEnableResult>(
+			(callback) => client.onEnable(callback),
+			() => client.enable({ providerId, genesisHash }),
+			APPROVAL_LIMIT
+		);
+		if (!answer) throw new Error('Kibisis did not answer in time. Try again.');
+		if (answer.error) {
+			throw new Error(answer.error.message ?? 'Failed to connect Kibisis wallet');
+		}
+
+		const accounts = (answer.result?.accounts ?? []).map(({ address, name }) => ({
+			address,
+			name
+		}));
+		if (accounts.length > 0) this.setConnected(accounts);
+		return accounts;
 	}
 
 	async reconnect(): Promise<WalletAccount[] | null> {
