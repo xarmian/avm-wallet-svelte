@@ -151,11 +151,12 @@ export class MobileSession {
 		if (restored.length > 0) return restored;
 
 		const sdk = this.replaceSdk();
+		const declined = this.whenDeclined(sdk);
 
 		localStorage.removeItem(SHARED_KEY);
 		try {
 			const accounts = await this.untilStopped(
-				sdk.connect(),
+				Promise.race([sdk.connect(), declined]),
 				`Connecting ${this.walletName} was canceled.`
 			);
 			const connector = sdk.connector;
@@ -238,6 +239,28 @@ export class MobileSession {
 			// Left open, one could take the answer to a later request, which it does not know.
 			if (waiting.size === 0) this.older.splice(0).forEach(retire);
 		}
+	}
+
+	/**
+	 * Rejects when the phone rejects the pairing, which neither SDK listens for. The connector
+	 * reports it as a disconnect. The SDK sets its connector late, after a config download.
+	 */
+	private whenDeclined(sdk: MobileSdk): Promise<never> {
+		let connector = sdk.connector;
+		const declined = new Promise<never>((_, reject) => {
+			const decline = () => reject(new Error(`${this.walletName} declined the connection.`));
+			Object.defineProperty(sdk, 'connector', {
+				configurable: true,
+				get: () => connector,
+				set: (next: WalletConnect | null) => {
+					connector = next;
+					next?.on('disconnect', decline);
+				}
+			});
+		});
+		// A session that ends after the pairing is not an unhandled rejection.
+		declined.catch(() => {});
+		return declined;
 	}
 
 	private open(session: Session): WalletConnect {

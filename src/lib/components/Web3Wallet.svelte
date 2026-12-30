@@ -209,7 +209,7 @@
 				if (event.type === 'show') {
 					uiStore.showWalletConnectModal(event.uri, event.walletName);
 				} else {
-					uiStore.closeWalletConnectModal();
+					uiStore.hideWalletConnectModal();
 				}
 			}, scopeId);
 

@@ -33,6 +33,20 @@ function adapterReturning(result: unknown) {
 	return { adapter, signTxns };
 }
 
+it('disconnect clears the connection without calling the SDK', async () => {
+	const adapter = new LuteWalletAdapter();
+	Object.assign(adapter, {
+		config: { genesisId: 'test-v1' },
+		wallet: { connect: async () => ['A'] }
+	});
+	await adapter.connect();
+	expect(adapter.isConnected()).toBe(true);
+
+	await adapter.disconnect();
+	expect(adapter.isConnected()).toBe(false);
+	expect(adapter.accounts).toEqual([]);
+});
+
 describe('LuteWalletAdapter.signTransactions', () => {
 	it('returns the raw signed bytes lute-connect resolves with', async () => {
 		const txn = payment();

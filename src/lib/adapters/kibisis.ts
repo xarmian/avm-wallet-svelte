@@ -4,7 +4,20 @@ import { decodeBase64, encodeBase64 } from '../base64.js';
 import { BaseWalletAdapter } from './base.js';
 import type { WalletAccount, SigningOptions } from './types.js';
 import kibisisIcon from '../icons/kibisis_icon.svg';
-import type { AVMWebClient } from '@agoralabs-sh/avm-web-provider';
+import type {
+	AVMWebClient,
+	IAVMWebClientCallbackOptions,
+	IDisableResult,
+	IDiscoverResult,
+	IEnableResult
+} from '@agoralabs-sh/avm-web-provider';
+
+type Answer<Result> = IAVMWebClientCallbackOptions<Result>;
+
+/** How long an installed extension may take to answer on its own, in milliseconds. */
+const PRESENCE_LIMIT = 3_000;
+/** How long the user may take to approve. The SDK drops later answers. */
+const APPROVAL_LIMIT = 180_000;
 
 /**
  * Kibisis Wallet adapter.
@@ -35,39 +48,39 @@ export class KibisisWalletAdapter extends BaseWalletAdapter {
 			await this.onInitialize();
 		}
 
-		const config = this.requireConfig();
+		const client = this.client;
+		if (!client) throw new Error('Kibisis client not initialized');
 
-		return new Promise((resolve, reject) => {
-			if (!this.client) {
-				reject(new Error('Kibisis client not initialized'));
-				return;
-			}
+		const { providerId } = this;
+		const { genesisHash } = this.requireConfig();
 
-			this.client.onEnable(({ error, result }) => {
-				if (error) {
-					this.clearConnected();
-					reject(new Error(error?.message ?? 'Failed to connect Kibisis wallet'));
-					return;
-				}
+		// A failed attempt leaves a connection that already works alone.
+		const found = await this.ask<IDiscoverResult>(
+			(callback) => client.onDiscover(callback),
+			() => client.discover({ providerId }),
+			PRESENCE_LIMIT
+		);
+		if (!found) {
+			throw new Error('Kibisis was not found. It may need to be installed or enabled.');
+		}
 
-				if (result?.accounts) {
-					const accounts = result.accounts.map((acct) => ({
-						address: acct.address,
-						name: acct.name
-					}));
-					this.setConnected(accounts);
-					resolve(accounts);
-				} else {
-					this.clearConnected();
-					resolve([]);
-				}
-			});
+		const answer = await this.ask<IEnableResult>(
+			(callback) => client.onEnable(callback),
+			() => client.enable({ providerId, genesisHash }),
+			APPROVAL_LIMIT
+		);
+		if (!answer) throw new Error('Kibisis did not answer in time. Try again.');
+		if (answer.error) {
+			throw new Error(answer.error.message ?? 'Failed to connect Kibisis wallet');
+		}
 
-			this.client.enable({
-				providerId: this.providerId,
-				genesisHash: config.genesisHash
-			});
-		});
+		const accounts = (answer.result?.accounts ?? []).map(({ address, name }) => ({
+			address,
+			name
+		}));
+		if (accounts.length > 0) this.setConnected(accounts);
+		else this.clearConnected();
+		return accounts;
 	}
 
 	async reconnect(): Promise<WalletAccount[] | null> {
@@ -77,32 +90,51 @@ export class KibisisWalletAdapter extends BaseWalletAdapter {
 	}
 
 	async disconnect(): Promise<void> {
-		if (!BROWSER || !this.client) {
+		try {
+			const client = this.client;
+			if (!BROWSER || !client) return;
+
+			const { providerId } = this;
+			const { genesisHash } = this.requireConfig();
+			const answer = await this.ask<IDisableResult>(
+				(callback) => client.onDisable(callback),
+				() => client.disable({ providerId, genesisHash }),
+				PRESENCE_LIMIT
+			);
+			// The connection ends here even if the extension refuses.
+			if (answer?.error) console.warn('Kibisis failed to disconnect:', answer.error.message);
+		} finally {
 			this.clearConnected();
-			return;
 		}
+	}
 
-		const config = this.requireConfig();
-
+	/** Sends a request and waits for Kibisis. Resolves with null when no answer comes in time. */
+	private ask<Result extends { providerId: string }>(
+		listen: (callback: (answer: Answer<Result>) => void) => string,
+		send: () => string,
+		limit: number
+	): Promise<Answer<Result> | null> {
 		return new Promise((resolve, reject) => {
-			if (!this.client) {
-				resolve();
-				return;
+			let requestId = '';
+			const settle = (answer: Answer<Result> | null) => {
+				clearTimeout(timer);
+				this.client?.removeListener(listener);
+				resolve(answer);
+			};
+			const listener = listen((answer) => {
+				if (answer.requestId !== requestId) return;
+				// An error may come without a provider.
+				const from = answer.error?.providerId ?? answer.result?.providerId;
+				if (from ? from !== this.providerId : !answer.error) return;
+				settle(answer);
+			});
+			const timer = setTimeout(() => settle(null), limit);
+			try {
+				requestId = send();
+			} catch (error) {
+				reject(error);
+				settle(null);
 			}
-
-			this.client.onDisable(({ error }) => {
-				this.clearConnected();
-				if (error) {
-					reject(new Error(error?.message ?? 'Failed to disconnect Kibisis wallet'));
-				} else {
-					resolve();
-				}
-			});
-
-			this.client.disable({
-				providerId: this.providerId,
-				genesisHash: config.genesisHash
-			});
 		});
 	}
 

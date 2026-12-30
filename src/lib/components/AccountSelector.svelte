@@ -78,6 +78,7 @@
 	}
 
 	function handleSelect(account: ConnectedAccount) {
+		walletStore.beginChoice();
 		if (accountMode === 'selection') walletStore.selectAccount(account);
 		onAccountPicked?.(account);
 		onClose?.();
