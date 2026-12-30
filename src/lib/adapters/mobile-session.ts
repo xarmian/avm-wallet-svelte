@@ -70,6 +70,21 @@ function openConnector(id: MobileWalletId, session: Session): WalletConnect {
 	});
 }
 
+/**
+ * Closes a connector for good, once a newer one has its session. The client has no public way:
+ * after `transportClose()` it still opens a new socket when the browser comes back online, and
+ * would take messages meant for the newer connector and drop them.
+ */
+function retire(connector: WalletConnect): void {
+	connector.transportClose();
+	const { _transport: transport } = connector as unknown as {
+		_transport: { _socketCreate(): void; _nextSocket: WebSocket | null };
+	};
+	transport._socketCreate = () => {};
+	// A socket that is still connecting would open and subscribe.
+	transport._nextSocket?.close();
+}
+
 function markedWallets(): MobileWalletId[] {
 	return (['pera', 'defly'] as const).filter(
 		(id) => localStorage.getItem(MARKERS[id].key) !== null
@@ -84,7 +99,8 @@ function moveSharedSession(): void {
 	const session = readSession(SHARED_KEY);
 	if (!session) return;
 
-	// A closed pairing connector can reopen and save a copy of a session that has moved on.
+	// In earlier versions a closed pairing connector could reopen and save a copy of a session
+	// that had moved on.
 	const isCopy = Object.keys(MARKERS).some(
 		(id) => localStorage.getItem(pointerKey(id as MobileWalletId)) === session.clientId
 	);
@@ -146,12 +162,12 @@ export class MobileSession {
 			if (connector?.connected && sdk.platform === 'mobile') {
 				const session = connector.session;
 				saveSession(this.id, session);
-				connector.transportClose();
-				// A closed connector reopens when the browser comes back online, and may then be
-				// the one that hears that the phone ended the session.
+				// It may already have received that the phone ended the session, and still be
+				// decrypting it. The newer connector does not get that message again.
 				connector.on('disconnect', () =>
 					localStorage.removeItem(sessionKey(this.id, session.clientId))
 				);
+				retire(connector);
 				sdk.connector = this.open(session);
 			} else {
 				forgetSession(this.id);
@@ -220,7 +236,7 @@ export class MobileSession {
 		} finally {
 			waiting.delete(stop);
 			// Left open, one could take the answer to a later request, which it does not know.
-			if (waiting.size === 0) this.older.splice(0).forEach((old) => old.transportClose());
+			if (waiting.size === 0) this.older.splice(0).forEach(retire);
 		}
 	}
 
@@ -277,7 +293,7 @@ export class MobileSession {
 	}
 
 	private dropConnector(): void {
-		this.sdk.connector?.transportClose();
+		if (this.sdk.connector) retire(this.sdk.connector);
 		this.sdk.connector = null;
 	}
 
