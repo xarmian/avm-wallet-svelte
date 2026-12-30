@@ -6,6 +6,8 @@ const bridge = vi.hoisted(() => {
 	type Message = { topic: string; type: string; payload: string };
 	const sockets = new Set<FakeSocket>();
 	const waiting: Message[] = [];
+	/** While `offline`, new sockets fail to open. `refused` counts them. */
+	const network = { offline: false, refused: 0 };
 	class FakeSocket {
 		readyState = 0;
 		topics = new Set<string>();
@@ -16,6 +18,11 @@ const bridge = vi.hoisted(() => {
 		constructor() {
 			sockets.add(this);
 			setTimeout(() => {
+				if (this.readyState === 3) return;
+				if (network.offline) {
+					network.refused++;
+					return this.close();
+				}
 				this.readyState = 1;
 				this.onopen?.();
 			}, 0);
@@ -44,7 +51,13 @@ const bridge = vi.hoisted(() => {
 		}
 	}
 	(globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeSocket;
-	return { sockets, waiting };
+	/** Takes the side that listens on `topic` offline. The sockets of the other side stay open. */
+	const goOffline = (topic: string) => {
+		network.offline = true;
+		network.refused = 0;
+		[...sockets].filter((socket) => socket.topics.has(topic)).forEach((socket) => socket.close());
+	};
+	return { sockets, waiting, network, goOffline };
 });
 
 import client from '@walletconnect/client';
@@ -133,6 +146,7 @@ beforeEach(() => {
 	localStorage.clear();
 	bridge.sockets.clear();
 	bridge.waiting.length = 0;
+	bridge.network.offline = false;
 	asked.length = 0;
 	vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ servers: [] }) }));
 });
@@ -219,6 +233,26 @@ it('delivers both signatures after a second request and a restore during the fir
 
 	held.forEach((answer) => answer());
 	expect(await Promise.all([first, second])).toEqual(['signed by pera', 'signed by pera']);
+});
+
+it('delivers a signature that the phone approved while the page was offline', async () => {
+	const pera = await load(PeraWalletAdapter);
+	const held = await pair(pera, 'pera', peraAddress, true);
+
+	let signature: string | undefined;
+	void sign(pera, peraAccount).then((signed) => (signature = signed));
+	await vi.waitFor(() => expect(held).toHaveLength(1));
+
+	const { clientId } = connectorOf(pera)!;
+	bridge.goOffline(clientId);
+	held[0]();
+	await vi.waitFor(() => expect(bridge.waiting.map(({ topic }) => topic)).toEqual([clientId]));
+
+	// After a refused attempt the connector pauses for a second, and ignores `online` meanwhile.
+	await vi.waitFor(() => expect(bridge.network.refused).toBeGreaterThan(0), { timeout: 1500 });
+	bridge.network.offline = false;
+	window.dispatchEvent(new Event('online'));
+	await vi.waitFor(() => expect(signature).toBe('signed by pera'), { timeout: 2000 });
 });
 
 it('keeps a new session when the cleanup of the old connector comes late', async () => {
