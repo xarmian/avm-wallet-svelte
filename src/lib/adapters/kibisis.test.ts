@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { AVMWebProvider } from '@agoralabs-sh/avm-web-provider';
 import { KibisisWalletAdapter } from './kibisis.js';
+import { WalletRegistry } from './registry.js';
+import { SignerDisconnectedError } from '../signing.js';
 
 const KIBISIS_ID = 'f6d1c86b-4493-42fb-b88d-a62407b4cdf6';
 const discovered = { name: 'Kibisis', networks: [], providerId: KIBISIS_ID };
@@ -58,5 +60,32 @@ it('a late answer after the limit does not connect', async () => {
 	await vi.advanceTimersByTimeAsync(181_000);
 	await failed;
 	expect(onEnable).toHaveBeenCalledTimes(1);
+	expect(adapter.isConnected()).toBe(false);
+});
+
+it('signing is refused when no extension answers', async () => {
+	const adapter = await setup();
+	await adapter.reconnect([{ address: 'A' }]);
+
+	const failed = expect(adapter.signTransactions([], { signer: 'A' })).rejects.toBeInstanceOf(
+		SignerDisconnectedError
+	);
+	await vi.advanceTimersByTimeAsync(3000);
+	await failed;
+	expect(adapter.isConnected()).toBe(false);
+});
+
+it('a teardown after a reload does not disable the extension', async () => {
+	extension = AVMWebProvider.init(KIBISIS_ID);
+	const onDisable = vi.fn(() => ({ genesisHash: 'hash', genesisId: '', providerId: KIBISIS_ID }));
+	extension.onDisable(onDisable);
+	const registry = new WalletRegistry('kibisis-teardown-test');
+	await registry.initialize({ genesisHash: 'hash' } as never, ['kibisis']);
+	const adapter = registry.getAdapter('kibisis')!;
+	await registry.reconnectAll(() => [{ address: 'A', walletId: 'kibisis', isWatch: false }]);
+	expect(adapter.isConnected()).toBe(true);
+
+	await registry.destroy();
+	expect(onDisable).not.toHaveBeenCalled();
 	expect(adapter.isConnected()).toBe(false);
 });

@@ -6,7 +6,7 @@
 	import type { ConnectedAccount } from '../state/types.js';
 
 	import { onMount, onDestroy, setContext } from 'svelte';
-	import { onWalletConnectModal } from '../adapters/walletconnect.js';
+	import { onSessionStateChange, onWalletConnectModal } from '../adapters/walletconnect.js';
 	import {
 		createWalletScope,
 		getScope,
@@ -120,10 +120,12 @@
 	const alignment = $derived(dropdownAlign === 'auto' ? autoAlignment : dropdownAlign);
 	let initError = $state<string | null>(null);
 	let wcUnsubscribe: (() => void) | null = null;
+	let destroyed = false;
 
 	// UI state - uses scoped uiStore for external control
 	let showList = $state(false);
 	let currentView = $state<'selector' | 'add-account'>('selector');
+	let reconnectWalletId = $state<WalletId | null>(null);
 	let openedViaGlobal = $state(false); // Track if opened via uiStore
 
 	// Effects run after the panel mounts, only in the browser. SSR keeps auto at start.
@@ -204,17 +206,34 @@
 				wcConfig
 			);
 
-			// Set up WalletConnect modal handler (scoped)
-			wcUnsubscribe = onWalletConnectModal((event) => {
-				if (event.type === 'show') {
-					uiStore.showWalletConnectModal(event.uri, event.walletName);
-				} else {
-					uiStore.hideWalletConnectModal();
-				}
-			}, scopeId);
+			const updateConnected = (walletId: WalletId) => {
+				const adapter = registry.getAdapter(walletId);
+				if (!adapter?.isWatchOnly) walletStore.updateConnected(walletId, adapter?.accounts);
+			};
+			let restoring = true;
+
+			// Set up WalletConnect modal and session handlers (scoped)
+			if (!destroyed) {
+				const offModal = onWalletConnectModal((event) => {
+					if (event.type === 'show') {
+						uiStore.showWalletConnectModal(event.uri, event.walletName);
+					} else {
+						uiStore.hideWalletConnectModal();
+					}
+				}, scopeId);
+				const offSession = onSessionStateChange((event) => {
+					// Until the restore ends, a wallet may just not be restored yet.
+					if (!restoring) updateConnected(event.walletId as WalletId);
+				}, scopeId);
+				wcUnsubscribe = () => {
+					offModal();
+					offSession();
+				};
+			}
 
 			// Try to reconnect existing sessions
-			const restored = await registry.reconnectAll();
+			const saved = walletStore.accounts;
+			const restored = await registry.reconnectAll(() => walletStore.accounts);
 			for (const [walletId, accounts] of restored) {
 				const connectedAccounts = accounts.map((a) => ({
 					address: a.address,
@@ -225,16 +244,19 @@
 					networkId: providerStore.genesisId
 				}));
 				// Add only what this tab does not list yet. Adding also saves, and opening a page must not
-				// bring back an account that another tab removed.
+				// bring back an account that another tab removed, or the user during the restore.
 				walletStore.addAccounts(
 					connectedAccounts.filter(
 						(a) =>
-							!walletStore.accounts.some(
+							![...saved, ...walletStore.accounts].some(
 								(known) => known.walletId === a.walletId && known.address === a.address
 							)
 					)
 				);
 			}
+
+			restoring = false;
+			registry.getEnabledWalletIds().forEach(updateConnected);
 
 			walletStore.setInitialized(true);
 		} catch (error) {
@@ -247,6 +269,7 @@
 		if (typeof document !== 'undefined') {
 			document.removeEventListener('click', handleClickOutside);
 		}
+		destroyed = true;
 		wcUnsubscribe?.();
 		unregisterScope(scopeId);
 	});
@@ -266,6 +289,12 @@
 	}
 
 	function openAddAccount() {
+		reconnectWalletId = null;
+		currentView = 'add-account';
+	}
+
+	function openReconnect(walletId: WalletId) {
+		reconnectWalletId = walletId;
 		currentView = 'add-account';
 	}
 
@@ -370,14 +399,18 @@
 						{autoSignIn}
 						{onAccountPicked}
 						onAddAccount={openAddAccount}
+						onReconnect={openReconnect}
 						onClose={closeList}
 					/>
 				{:else if currentView === 'add-account'}
 					<AddAccountView
 						{accountMode}
+						{currentAccount}
+						bind:reconnectWalletId
 						{autoSignIn}
 						{onAccountPicked}
 						onBack={() => (currentView = 'selector')}
+						onPickNeeded={() => (currentView = 'selector')}
 						onClose={closeList}
 					/>
 				{/if}
@@ -422,6 +455,7 @@
 								{autoSignIn}
 								{onAccountPicked}
 								onAddAccount={openAddAccount}
+								onReconnect={openReconnect}
 								onClose={closeList}
 							/>
 						</div>
@@ -429,9 +463,12 @@
 						<div class="avm-wallet__modal-body avm-wallet__modal-body--no-header">
 							<AddAccountView
 								{accountMode}
+								{currentAccount}
+								bind:reconnectWalletId
 								{autoSignIn}
 								{onAccountPicked}
 								onBack={() => (currentView = 'selector')}
+								onPickNeeded={() => (currentView = 'selector')}
 								onClose={closeList}
 							/>
 						</div>

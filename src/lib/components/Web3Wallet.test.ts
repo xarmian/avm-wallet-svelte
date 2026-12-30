@@ -5,7 +5,9 @@ import type { Algodv2 } from 'algosdk';
 import Web3Wallet from './Web3Wallet.svelte';
 import { createWalletScope, getScope, registerScope } from '../state/scope.svelte.js';
 import { createWalletStore } from '../state/wallet-store.svelte.js';
+import { createPeraAdapter } from '../adapters/pera.js';
 import { WalletConnectAdapter } from '../adapters/walletconnect.js';
+import type { WalletAdapter } from '../adapters/types.js';
 
 afterEach(() => {
 	cleanup();
@@ -218,4 +220,70 @@ it('leaves the saved accounts alone when it restores sessions this tab already l
 	const saved = createWalletStore(props.scope);
 	expect(saved.accounts.map((a) => a.address)).toEqual(['B']);
 	expect(saved.selectedAccount?.address).toBe('B');
+});
+
+/** Saves accounts A and B with B selected, then loads the page with `adapter` in the registry. */
+async function reload(adapter: WalletAdapter, signedIn?: string) {
+	const walletId = adapter.id as 'pera' | 'voiwallet';
+	const id = `dropdown-alignment-${scopeId + 1}`;
+	const before = createWalletStore(id);
+	const account = { walletId, authenticated: false, isWatch: false };
+	const b = { ...account, address: 'B', name: 'Account B' };
+	before.addAccounts([{ ...account, address: 'A', name: 'Account A' }, b]);
+	before.selectAccount(b);
+	if (signedIn) document.cookie = `avm-wallet-token-${id}-${signedIn}=token`;
+
+	const props = { ...setup(), onAccountPicked: vi.fn() };
+	const { registry, walletStore } = getScope(id)!;
+	const { name, icon } = adapter;
+	vi.spyOn(registry, 'getEnabledWalletIds').mockReturnValue([walletId]);
+	vi.spyOn(registry, 'getWalletInfo').mockReturnValue([
+		{ id: walletId, name, icon, supportsAuth: true, isWatchOnly: false }
+	]);
+	vi.spyOn(registry, 'getAdapter').mockReturnValue(adapter);
+	const view = render(Web3Wallet, { props });
+	await vi.waitFor(() => expect(walletStore.initialized).toBe(true));
+	await fireEvent.click(view.getByRole('button', { name: 'Account B' }));
+	return { view, walletStore, props };
+}
+
+it('a saved Pera account that is not restored is marked and keeps its selection and sign-in', async () => {
+	const { view, walletStore } = await reload(createPeraAdapter(), 'B');
+
+	const [a, b] = view.getAllByRole('option');
+	expect(a.textContent).toContain('Not connected');
+	expect(b.textContent).toContain('Not connected');
+	expect(b.textContent).toContain('Signed in');
+	expect(view.getByTitle('Reconnect to Pera Wallet')).toBeTruthy();
+	expect(walletStore.accounts).toHaveLength(2);
+	expect(walletStore.selectedAccount).toMatchObject({ address: 'B', authenticated: true });
+	expect(walletStore.getToken('B')).toBe('token');
+});
+
+it('an ended WalletConnect session marks its account until it connects again', async () => {
+	const adapter = new WalletConnectAdapter('voiwallet');
+	adapter.setScopeId(`dropdown-alignment-${scopeId + 1}`);
+	const namespaces = {
+		algorand: { methods: ['algo_signTxn'], accounts: ['algorand:test:A', 'algorand:test:B'] }
+	};
+	const pairing = { uri: 'wc:again@2', approval: async () => ({ topic: 'new', namespaces }) };
+	Object.assign(adapter, {
+		initialized: true,
+		session: { topic: 'old', namespaces },
+		_accounts: [{ address: 'A' }, { address: 'B' }],
+		provider: { client: { connect: async () => pairing, session: { getAll: () => [] } } }
+	});
+	const { view, walletStore, props } = await reload(adapter);
+	expect(view.queryByText('Not connected')).toBeNull();
+
+	await adapter.validateSession();
+	await tick();
+	expect(view.getAllByText('Not connected')).toHaveLength(2);
+	expect(walletStore.selectedAccount?.address).toBe('B');
+
+	await fireEvent.click(view.getByTitle('Reconnect to Voi Wallet'));
+	await vi.waitFor(() => expect(props.onAccountPicked).toHaveBeenCalledTimes(1));
+	expect(props.onAccountPicked.mock.calls[0][0]).toMatchObject({ address: 'B' });
+	expect(walletStore.selectedAccount?.address).toBe('B');
+	expect(walletStore.accounts.some((a) => walletStore.needsReconnect(a))).toBe(false);
 });

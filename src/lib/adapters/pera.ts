@@ -1,5 +1,6 @@
 import { PeraWalletConnect } from '@perawallet/connect';
 import type { Transaction } from 'algosdk';
+import { SignerDisconnectedError } from '../signing.js';
 import { BaseWalletAdapter } from './base.js';
 import { MobileSession } from './mobile-session.js';
 import type { WalletAccount, SigningOptions } from './types.js';
@@ -39,9 +40,14 @@ export class PeraWalletAdapter extends BaseWalletAdapter {
 	async reconnect(): Promise<WalletAccount[] | null> {
 		if (!this.session) return null;
 
+		const before = this._accounts;
 		try {
 			const addresses = await this.session.restore();
-			if (addresses.length === 0) return null;
+			if (addresses.length === 0) {
+				// The session is gone, unless a connection was made meanwhile.
+				if (this._accounts === before) this.clearConnected();
+				return null;
+			}
 
 			const accounts = addresses.map((address: string) => ({ address }));
 			this.setConnected(accounts);
@@ -67,7 +73,13 @@ export class PeraWalletAdapter extends BaseWalletAdapter {
 			throw new Error('Pera adapter not initialized');
 		}
 
-		return await this.session.sign(transactions, options?.signer);
+		try {
+			return await this.session.sign(transactions, options?.signer);
+		} catch (error) {
+			// Hold what the session has now, which may be nothing.
+			if (error instanceof SignerDisconnectedError) await this.reconnect();
+			throw error;
+		}
 	}
 }
 

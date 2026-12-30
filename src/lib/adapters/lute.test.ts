@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import algosdk from 'algosdk';
 import vm from 'node:vm';
 import { LuteWalletAdapter } from './lute.js';
+import { WalletRegistry } from './registry.js';
 import { createWalletStore } from '../state/wallet-store.svelte.js';
 import type { WalletScope } from '../state/scope.svelte.js';
 import { createSigning, SignerResultMismatchError } from '../signing.js';
@@ -136,6 +137,27 @@ describe('LuteWalletAdapter.authenticate', () => {
 
 describe('Lute adapter through the signer', () => {
 	const signer = { address: a.addr.toString(), walletId: 'lute' as const };
+
+	it('a saved Lute account signs after a reload', async () => {
+		const scopeId = 'lute-reload-test';
+		createWalletStore(scopeId).addAccounts([{ ...signer, authenticated: false, isWatch: false }]);
+		const walletStore = createWalletStore(scopeId);
+		const registry = new WalletRegistry(scopeId);
+		await registry.initialize({ genesisId: 'test-v1' } as never, ['lute']);
+		const txn = payment();
+		const wallet = { connect: vi.fn(), signTxns: vi.fn(async () => [txn.signTxn(a.sk)]) };
+		Object.assign(registry.getAdapter('lute')!, { wallet });
+
+		const restored = await registry.reconnectAll(() => walletStore.accounts);
+		expect(wallet.connect).not.toHaveBeenCalled();
+		const { signTransactions } = createSigning({
+			walletStore,
+			registry,
+			providerStore: { algodClient: null }
+		} as unknown as WalletScope);
+		expect(await signTransactions([[txn]], signer)).toHaveLength(1);
+		expect(restored.get('lute')).toMatchObject([{ address: signer.address }]);
+	});
 
 	function signing(result: unknown) {
 		const { adapter } = adapterReturning(result);

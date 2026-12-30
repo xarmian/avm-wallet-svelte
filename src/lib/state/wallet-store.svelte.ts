@@ -1,6 +1,6 @@
 import { BROWSER } from 'esm-env';
 import Cookies from 'js-cookie';
-import type { WalletId } from '../adapters/types.js';
+import type { WalletAccount, WalletId } from '../adapters/types.js';
 import type {
 	ConnectedAccount,
 	PersistedState,
@@ -10,6 +10,9 @@ import type {
 } from './types.js';
 
 type SavedAccount = PersistedState['accounts'][number];
+type AccountKey = Pick<ConnectedAccount, 'address' | 'walletId'>;
+
+const keyOf = (a: AccountKey) => `${a.walletId}:${a.address}`;
 
 /**
  * Create the wallet store.
@@ -58,6 +61,8 @@ export function createWalletStore(scopeId = 'default') {
 	let selectedAccount = $state<ConnectedAccount | null>(null);
 	let initialized = $state(false);
 	let loading = $state(false);
+	/** Keys of the listed accounts that their wallet cannot sign for now. Never saved. */
+	let notConnected = $state.raw<string[]>([]);
 
 	// Restore persisted accounts (without auth status - tokens are in cookies)
 	if (persisted?.accounts) {
@@ -192,7 +197,43 @@ export function createWalletStore(scopeId = 'default') {
 			return accounts.length > 0;
 		},
 
+		/**
+		 * Whether a listed account cannot sign until its wallet is connected again. False until the
+		 * saved sessions have been restored, as an account may just not be restored yet.
+		 */
+		needsReconnect(account: AccountKey): boolean {
+			return initialized && notConnected.includes(keyOf(account));
+		},
+
 		// Actions
+		/**
+		 * Mark which listed accounts of a wallet are not connected, from the accounts its adapter
+		 * holds now. An adapter that does not tell leaves the marks as they are.
+		 */
+		updateConnected(walletId: WalletId, held: readonly WalletAccount[] | undefined): void {
+			if (!held) return;
+			const missing = accounts.filter(
+				(a) => a.walletId === walletId && !a.isWatch && !held.some((h) => h.address === a.address)
+			);
+			notConnected = [
+				...notConnected.filter((key) => !key.startsWith(`${walletId}:`)),
+				...missing.map(keyOf)
+			];
+		},
+
+		/**
+		 * Mark a listed account as not connected, after its wallet refused to sign for it. The
+		 * wallet's other accounts are marked from those its adapter still holds.
+		 */
+		markNotConnected(account: AccountKey, held?: readonly WalletAccount[]): void {
+			this.updateConnected(account.walletId, held);
+			const key = keyOf(account);
+			if (notConnected.includes(key)) return;
+			if (accounts.some((a) => keyOf(a) === key && !a.isWatch)) {
+				notConnected = [...notConnected, key];
+			}
+		},
+
 		setInitialized(value: boolean): void {
 			initialized = value;
 		},
@@ -221,6 +262,9 @@ export function createWalletStore(scopeId = 'default') {
 					selectedAccount = accounts[0];
 				}
 			}
+
+			const added = newAccounts.map(keyOf);
+			notConnected = notConnected.filter((key) => !added.includes(key));
 
 			persist((saved) => [...saved, ...notIn(saved)]);
 
@@ -263,6 +307,8 @@ export function createWalletStore(scopeId = 'default') {
 					? { ...a, authenticated: false }
 					: a;
 			accounts = accounts.filter((a) => !isRemoved(a)).map(refreshStatus);
+			const removed = toRemove.map(keyOf);
+			notConnected = notConnected.filter((key) => !removed.includes(key));
 			if (selectedAccount) selectedAccount = refreshStatus(selectedAccount);
 
 			// Update selection if needed
@@ -406,6 +452,7 @@ export function createWalletStore(scopeId = 'default') {
 			});
 
 			accounts = [];
+			notConnected = [];
 			selectedAccount = null;
 
 			if (BROWSER) {

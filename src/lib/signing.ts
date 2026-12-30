@@ -192,6 +192,7 @@ export function createSigning(
 		);
 		const adapter = scope.registry.getAdapter(walletId);
 		if (!account || !adapter?.isConnected()) {
+			if (account && adapter) scope.walletStore.markNotConnected(account, adapter.accounts);
 			throw new SignerDisconnectedError(address, walletId);
 		}
 		if (account.isWatch || adapter.isWatchOnly) {
@@ -207,10 +208,18 @@ export function createSigning(
 			}
 		}
 
-		const signed = await adapter.signTransactions(snapshot, {
-			message: options?.message,
-			signer: address
-		});
+		let signed: Uint8Array[];
+		try {
+			signed = await adapter.signTransactions(snapshot, {
+				message: options?.message,
+				signer: address
+			});
+		} catch (error) {
+			if (error instanceof SignerDisconnectedError) {
+				scope.walletStore.markNotConnected({ address, walletId }, adapter.accounts);
+			}
+			throw error;
+		}
 		if (signed.length !== txIds.length) {
 			throw new SignerResultMismatchError(
 				address,

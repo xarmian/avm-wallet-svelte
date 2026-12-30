@@ -50,7 +50,7 @@ export abstract class BaseWalletAdapter implements WalletAdapter {
 	/**
 	 * Reconnect using persisted session.
 	 */
-	abstract reconnect(): Promise<WalletAccount[] | null>;
+	abstract reconnect(saved?: WalletAccount[]): Promise<WalletAccount[] | null>;
 
 	/**
 	 * Sign transaction groups.

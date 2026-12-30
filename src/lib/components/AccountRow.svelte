@@ -4,7 +4,7 @@
 	import { getContext } from 'svelte';
 	import { SCOPE_CONTEXT_KEY, type WalletScope } from '../state/scope.svelte.js';
 
-	const { registry } = getContext<WalletScope>(SCOPE_CONTEXT_KEY);
+	const { registry, walletStore } = getContext<WalletScope>(SCOPE_CONTEXT_KEY);
 
 	interface Props {
 		account: ConnectedAccount;
@@ -16,6 +16,8 @@
 		onSignIn?: () => void;
 		onSignOut?: () => void;
 		signingIn?: boolean;
+		/** The wallet cannot sign for this account until it is connected again. */
+		notConnected?: boolean;
 		/** Outcome of a sign-in that did not succeed, shown under the row. */
 		signInError?: { message: string; canceled: boolean } | null;
 	}
@@ -30,11 +32,16 @@
 		onSignIn,
 		onSignOut,
 		signingIn = false,
+		notConnected = false,
 		signInError = null
 	}: Props = $props();
 
 	// Get wallet info for the icon
-	const walletInfo = $derived(registry.getWalletInfo().find((w) => w.id === account.walletId));
+	const walletInfo = $derived.by(() => {
+		// The registry is not reactive: read it again once the wallets are ready.
+		void walletStore.initialized;
+		return registry.getWalletInfo().find((w) => w.id === account.walletId);
+	});
 
 	function formatAddress(address: string): string {
 		return `${address.slice(0, 6)}...${address.slice(-4)}`;
@@ -69,7 +76,10 @@
 			{#if accountMode === 'navigation' && account.isWatch}
 				<span class="account-row__status">Watch only</span>
 			{/if}
-			{#if showSignInStatus && !account.isWatch}
+			{#if notConnected}
+				<span class="account-row__status">Not connected</span>
+			{/if}
+			{#if showSignInStatus && !account.isWatch && (account.authenticated || !notConnected)}
 				<span
 					class="account-row__status"
 					class:account-row__status--signed-in={account.authenticated}
@@ -98,7 +108,7 @@
 				>
 					Sign out
 				</button>
-			{:else}
+			{:else if !notConnected}
 				<button
 					type="button"
 					class="account-row__action account-row__action--signin"

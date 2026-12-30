@@ -157,7 +157,7 @@ export class MobileSession {
 		try {
 			const accounts = await this.untilStopped(
 				Promise.race([sdk.connect(), declined]),
-				`Connecting ${this.walletName} was canceled.`
+				new Error(`Connecting ${this.walletName} was canceled.`)
 			);
 			const connector = sdk.connector;
 			if (connector?.connected && sdk.platform === 'mobile') {
@@ -196,9 +196,12 @@ export class MobileSession {
 		}
 
 		moveSharedSession();
-		const ended = `${this.walletName} is no longer connected. Connect it again.`;
+		const ended =
+			signer === undefined
+				? new Error(`${this.walletName} is no longer connected. Connect it again.`)
+				: new SignerDisconnectedError(signer, this.id);
 		const connector = this.currentConnector(true);
-		if (!connector) throw new Error(ended);
+		if (!connector) throw ended;
 		this.requireAccount(connector.accounts, signer);
 		return this.untilStopped(this.sdk.signTransaction(groups), ended);
 	}
@@ -225,11 +228,11 @@ export class MobileSession {
 	}
 
 	/** Waits for the phone. Neither SDK settles its promise when the session or pairing ends. */
-	private async untilStopped<T>(work: Promise<T>, message: string): Promise<T> {
+	private async untilStopped<T>(work: Promise<T>, reason: Error): Promise<T> {
 		const waiting = this.waiting;
 		let stop = () => {};
 		const stopped = new Promise<never>((_, reject) => {
-			stop = () => reject(new Error(message));
+			stop = () => reject(reason);
 		});
 		waiting.add(stop);
 		try {
