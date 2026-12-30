@@ -8,7 +8,8 @@
 
 	import WalletProviderRow from './WalletProviderRow.svelte';
 
-	const { walletStore, providerStore, registry } = getContext<WalletScope>(SCOPE_CONTEXT_KEY);
+	const { walletStore, providerStore, uiState, uiStore, registry } =
+		getContext<WalletScope>(SCOPE_CONTEXT_KEY);
 
 	interface Props {
 		onAccountPicked?: (account: ConnectedAccount) => void;
@@ -29,8 +30,13 @@
 	// Get available wallets from registry
 	const wallets = $derived(registry.getWalletInfo());
 
-	// Track connection state per wallet
-	let connectingWallet = $state<WalletId | null>(null);
+	// The attempt in progress, with the number of times its QR dialog had been closed before it.
+	let connecting = $state.raw<{ id: WalletId; name: string; dismissals: number } | null>(null);
+	const dismissals = (name: string) => uiState.wcDismissals[name] ?? 0;
+	// Closing the QR dialog frees the wallets, while the phone may still approve.
+	const busyWallet = $derived(
+		connecting && dismissals(connecting.name) === connecting.dismissals ? connecting.id : null
+	);
 	let walletErrors = $state<Partial<Record<WalletId, string>>>({});
 
 	function handleBack() {
@@ -38,9 +44,18 @@
 	}
 
 	async function handleConnect(wallet: WalletInfo) {
-		if (connectingWallet) return;
+		if (busyWallet) return;
 
-		connectingWallet = wallet.id;
+		const mine = { id: wallet.id, name: wallet.name, dismissals: dismissals(wallet.name) };
+		connecting = mine;
+		const isNewest = uiStore.beginConnect();
+		const selection = () => {
+			const account = walletStore.selectedAccount;
+			return account && `${account.walletId}:${account.address}`;
+		};
+		let selected = selection();
+		// An approval can come late, after the user moved on.
+		const isCurrent = () => isNewest() && selection() === selected;
 		walletErrors = { ...walletErrors, [wallet.id]: '' };
 
 		try {
@@ -66,8 +81,11 @@
 				networkId: providerStore.genesisId
 			}));
 
-			// Add accounts to store
+			// Add accounts to store, which selects the first one when none is selected
+			const wasCurrent = isCurrent();
 			walletStore.addAccounts(connectedAccounts);
+			if (!wasCurrent) return;
+			selected = selection();
 
 			const firstAccount = connectedAccounts[0];
 
@@ -83,6 +101,8 @@
 				}
 			}
 
+			if (!isCurrent()) return;
+
 			// The account may have been removed while the sign-in waited for the wallet.
 			const isListed = walletStore.accounts.some(
 				(a) => a.walletId === wallet.id && a.address === firstAccount.address
@@ -97,12 +117,14 @@
 			onClose?.();
 		} catch (error) {
 			console.error(`Failed to connect to ${wallet.name}:`, error);
-			walletErrors = {
-				...walletErrors,
-				[wallet.id]: error instanceof Error ? error.message : 'Connection failed'
-			};
+			if (isNewest()) {
+				walletErrors = {
+					...walletErrors,
+					[wallet.id]: error instanceof Error ? error.message : 'Connection failed'
+				};
+			}
 		} finally {
-			connectingWallet = null;
+			if (connecting === mine) connecting = null;
 		}
 	}
 </script>
@@ -132,7 +154,7 @@
 		{#each wallets as wallet (wallet.id)}
 			<WalletProviderRow
 				{wallet}
-				connecting={connectingWallet === wallet.id}
+				connecting={busyWallet === wallet.id}
 				error={walletErrors[wallet.id] || null}
 				onConnect={() => handleConnect(wallet)}
 			/>

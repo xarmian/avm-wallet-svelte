@@ -15,8 +15,22 @@ export function createUIStore(scopeId = 'default') {
 		targetInstance: null as string | null,
 		currentView: 'selector' as ViewState,
 		authModal: { show: false, address: '', error: '' },
-		wcModal: { show: false, uri: '', walletName: '' }
+		wcModal: { show: false, uri: '', walletName: '' },
+		/** How often the user closed the WalletConnect modal, by wallet name. */
+		wcDismissals: {} as Record<string, number>
 	});
+
+	let connectAttempts = 0;
+
+	function hideWalletConnectModal(): void {
+		uiState.wcModal = { show: false, uri: '', walletName: '' };
+	}
+
+	function dismissWalletConnectModal(): void {
+		const { show, walletName } = uiState.wcModal;
+		if (show) uiState.wcDismissals[walletName] = (uiState.wcDismissals[walletName] ?? 0) + 1;
+		hideWalletConnectModal();
+	}
 
 	const uiStore = {
 		// Wallet list actions
@@ -74,8 +88,16 @@ export function createUIStore(scopeId = 'default') {
 			uiState.wcModal = { show: true, uri, walletName };
 		},
 
-		closeWalletConnectModal(): void {
-			uiState.wcModal = { show: false, uri: '', walletName: '' };
+		/** The user closed the modal. The pairing goes on: the phone may still approve it. */
+		closeWalletConnectModal: dismissWalletConnectModal,
+
+		/** The connection attempt ended, so its modal goes away. */
+		hideWalletConnectModal,
+
+		/** Begin a connection attempt. The returned function says whether it is still the newest. */
+		beginConnect(): () => boolean {
+			const attempt = ++connectAttempts;
+			return () => attempt === connectAttempts;
 		},
 
 		// Close all modals
@@ -84,7 +106,7 @@ export function createUIStore(scopeId = 'default') {
 			uiState.targetInstance = null;
 			uiState.currentView = 'selector';
 			uiState.authModal = { show: false, address: '', error: '' };
-			uiState.wcModal = { show: false, uri: '', walletName: '' };
+			dismissWalletConnectModal();
 		},
 
 		// Getters for backward compatibility
