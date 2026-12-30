@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import algosdk from 'algosdk';
 import vm from 'node:vm';
 import { LuteWalletAdapter } from './lute.js';
@@ -6,6 +6,10 @@ import { WalletRegistry } from './registry.js';
 import { createWalletStore } from '../state/wallet-store.svelte.js';
 import type { WalletScope } from '../state/scope.svelte.js';
 import { createSigning, SignerResultMismatchError } from '../signing.js';
+
+// With the extension, unless a test removes it.
+beforeEach(() => void vi.stubGlobal('lute', true));
+afterEach(() => void vi.unstubAllGlobals());
 
 const a = algosdk.generateAccount();
 const b = algosdk.generateAccount();
@@ -46,6 +50,82 @@ it('disconnect clears the connection without calling the SDK', async () => {
 	await adapter.disconnect();
 	expect(adapter.isConnected()).toBe(false);
 	expect(adapter.accounts).toEqual([]);
+});
+
+describe('LuteWalletAdapter without the extension', () => {
+	function setup(win: { closed: boolean } | null) {
+		vi.stubGlobal('lute', undefined);
+		const open = vi.fn(() => win);
+		vi.stubGlobal('open', open);
+		const wallet = {
+			connect: vi.fn(() => new Promise<string[]>(() => {})),
+			signTxns: vi.fn(() => new Promise<Uint8Array[]>(() => {}))
+		};
+		const adapter = new LuteWalletAdapter();
+		Object.assign(adapter, { config: { genesisId: 'test-v1' }, wallet });
+		return { adapter, wallet, open };
+	}
+
+	it('a blocked Lute window is an error for connecting and for signing', async () => {
+		const { adapter, wallet } = setup(null);
+		const message =
+			'Your browser blocked the Lute window. Allow pop-ups for this site and try again.';
+
+		await adapter.reconnect([{ address: 'A' }]);
+		await expect(adapter.connect()).rejects.toThrow(message);
+		await expect(adapter.signTransactions([[payment()]])).rejects.toThrow(message);
+		expect(wallet.connect).not.toHaveBeenCalled();
+		expect(wallet.signTxns).not.toHaveBeenCalled();
+		expect(adapter.accounts).toEqual([{ address: 'A' }]);
+	});
+
+	it('a closed Lute window ends the request, and an answer sent just before it closed still counts', async ({
+		onTestFinished
+	}) => {
+		vi.useFakeTimers();
+		onTestFinished(() => void vi.useRealTimers());
+		const win = { closed: false };
+		const { adapter, wallet, open } = setup(win);
+		await adapter.reconnect([{ address: 'A' }]);
+
+		for (const request of [
+			() => adapter.connect(),
+			() => adapter.signTransactions([[payment()]])
+		]) {
+			win.closed = false;
+			const settled = vi.fn();
+			request().then(settled, settled);
+			await vi.advanceTimersByTimeAsync(600_000);
+			expect(settled).not.toHaveBeenCalled();
+			win.closed = true;
+			await vi.advanceTimersByTimeAsync(500);
+			expect(settled).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(500);
+			expect(settled).toHaveBeenCalledWith(
+				expect.objectContaining({
+					message: 'The Lute window was closed before the request was approved.',
+					code: 4100
+				})
+			);
+			expect(vi.getTimerCount()).toBe(0);
+		}
+		expect(adapter.accounts).toEqual([{ address: 'A' }]);
+		expect(open).toHaveBeenCalledWith(
+			'',
+			'avm-wallet-svelte',
+			expect.stringMatching(/^width=500,height=750,left=\d+,top=\d+$/)
+		);
+
+		win.closed = false;
+		let answer = (_: string[]) => {};
+		wallet.connect.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+		const connecting = adapter.connect();
+		win.closed = true;
+		await vi.advanceTimersByTimeAsync(500);
+		answer(['B']);
+		await expect(connecting).resolves.toEqual([{ address: 'B' }]);
+		expect(vi.getTimerCount()).toBe(0);
+	});
 });
 
 describe('LuteWalletAdapter.signTransactions', () => {
