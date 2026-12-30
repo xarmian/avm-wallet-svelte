@@ -107,7 +107,8 @@ export interface WalletAdapter {
 
 	/**
 	 * Attempt to reconnect using a persisted session.
-	 * @param saved - This wallet's saved accounts, for wallets that keep no session of their own
+	 * @param saved - This wallet's listed accounts. A wallet that keeps no session of its own takes
+	 * them as connected, and drops others, which the user has removed.
 	 * @returns Connected accounts if session exists, null otherwise
 	 */
 	reconnect(saved?: WalletAccount[]): Promise<WalletAccount[] | null>;

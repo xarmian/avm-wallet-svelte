@@ -82,7 +82,7 @@ it('a teardown after a reload does not disable the extension', async () => {
 	const registry = new WalletRegistry('kibisis-teardown-test');
 	await registry.initialize({ genesisHash: 'hash' } as never, ['kibisis']);
 	const adapter = registry.getAdapter('kibisis')!;
-	await registry.reconnectAll([{ address: 'A', walletId: 'kibisis', isWatch: false }]);
+	await registry.reconnectAll(() => [{ address: 'A', walletId: 'kibisis', isWatch: false }]);
 	expect(adapter.isConnected()).toBe(true);
 
 	await registry.destroy();

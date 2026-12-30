@@ -148,7 +148,7 @@ describe('Lute adapter through the signer', () => {
 		const wallet = { connect: vi.fn(), signTxns: vi.fn(async () => [txn.signTxn(a.sk)]) };
 		Object.assign(registry.getAdapter('lute')!, { wallet });
 
-		const restored = await registry.reconnectAll(walletStore.accounts);
+		const restored = await registry.reconnectAll(() => walletStore.accounts);
 		expect(wallet.connect).not.toHaveBeenCalled();
 		const { signTransactions } = createSigning({
 			walletStore,

@@ -207,18 +207,19 @@ export class WalletRegistry {
 	/**
 	 * Attempt to reconnect all wallets that support session restoration.
 	 * Returns accounts that were restored.
-	 * @param saved - Saved accounts of all wallets. Each adapter gets its own, without watch accounts.
+	 * @param saved - Gives the listed accounts of all wallets. Each adapter gets its own, without
+	 * watch accounts, as they are when its turn comes: the user may remove some meanwhile.
 	 */
 	async reconnectAll(
-		saved: Pick<ConnectedAccount, 'address' | 'name' | 'walletId' | 'isWatch'>[] = []
+		saved?: () => Pick<ConnectedAccount, 'address' | 'name' | 'walletId' | 'isWatch'>[]
 	): Promise<Map<WalletId, import('./types.js').WalletAccount[]>> {
 		const restored = new Map<WalletId, import('./types.js').WalletAccount[]>();
 
 		for (const [walletId, adapter] of this.adapters) {
 			try {
-				const own = saved.filter((a) => a.walletId === walletId && !a.isWatch);
+				const own = saved?.().filter((a) => a.walletId === walletId && !a.isWatch);
 				const accounts = await adapter.reconnect(
-					own.map(({ address, name }) => ({ address, name }))
+					own?.map(({ address, name }) => ({ address, name }))
 				);
 				if (accounts && accounts.length > 0) {
 					restored.set(walletId, accounts);

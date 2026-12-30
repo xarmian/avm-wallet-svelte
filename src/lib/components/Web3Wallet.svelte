@@ -233,7 +233,7 @@
 
 			// Try to reconnect existing sessions
 			const saved = walletStore.accounts;
-			const restored = await registry.reconnectAll(saved);
+			const restored = await registry.reconnectAll(() => walletStore.accounts);
 			for (const [walletId, accounts] of restored) {
 				const connectedAccounts = accounts.map((a) => ({
 					address: a.address,

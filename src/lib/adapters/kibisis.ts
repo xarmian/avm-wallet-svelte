@@ -82,9 +82,12 @@ export class KibisisWalletAdapter extends BaseWalletAdapter {
 		return accounts;
 	}
 
-	async reconnect(saved: WalletAccount[] = []): Promise<WalletAccount[] | null> {
+	async reconnect(saved = this._accounts): Promise<WalletAccount[] | null> {
 		// The extension remembers the site, and signing finds out whether it still does.
-		if (this._accounts.length === 0) this.setConnected(saved);
+		const listed = new Set(saved.map((a) => a.address));
+		this.setConnected(
+			this._accounts.length > 0 ? this._accounts.filter((a) => listed.has(a.address)) : saved
+		);
 		return this._accounts.length > 0 ? this._accounts : null;
 	}
 
