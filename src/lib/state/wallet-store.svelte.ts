@@ -222,9 +222,11 @@ export function createWalletStore(scopeId = 'default') {
 		},
 
 		/**
-		 * Mark one listed account as not connected, after its wallet refused to sign for it.
+		 * Mark a listed account as not connected, after its wallet refused to sign for it. The
+		 * wallet's other accounts are marked from those its adapter still holds.
 		 */
-		markNotConnected(account: AccountKey): void {
+		markNotConnected(account: AccountKey, held?: readonly WalletAccount[]): void {
+			this.updateConnected(account.walletId, held);
 			const key = keyOf(account);
 			if (notConnected.includes(key)) return;
 			if (accounts.some((a) => keyOf(a) === key && !a.isWatch)) {

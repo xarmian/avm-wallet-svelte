@@ -125,7 +125,9 @@
 					const finishSignIn = walletStore.beginSignIn(wallet.id, picked.address);
 					finishSignIn(await adapter.authenticate(picked.address));
 				} catch (signInError) {
-					if (signInError instanceof SignerDisconnectedError) walletStore.markNotConnected(picked);
+					if (signInError instanceof SignerDisconnectedError) {
+						walletStore.markNotConnected(picked, adapter.accounts);
+					}
 					// Sign-in failed, but account is still connected
 					console.debug('Auto sign-in failed:', signInError);
 				}

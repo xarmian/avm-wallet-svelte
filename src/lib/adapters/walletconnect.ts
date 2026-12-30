@@ -751,6 +751,12 @@ export class WalletConnectAdapter implements WalletAdapter {
 		this.clearPersistedSession(!removed);
 	}
 
+	/** The wallet can change the accounts of a session; the store has the current ones. */
+	private currentAccounts(session: WCSession): WalletAccount[] {
+		const current = this.storedSessions()?.find((s) => s.topic === session.topic) ?? session;
+		return this.extractAccounts(current.namespaces['algorand']?.accounts ?? []);
+	}
+
 	private extractAccounts(wcAccounts: string[]): WalletAccount[] {
 		return wcAccounts.map((account) => {
 			const [, , address] = account.split(':');
@@ -802,7 +808,8 @@ export class WalletConnectAdapter implements WalletAdapter {
 			throw new Error('WalletConnect provider not initialized');
 		}
 
-		// If we have a valid session, return existing accounts
+		// If we have a valid session, return its accounts
+		if (this.session) this._accounts = this.currentAccounts(this.session);
 		if (this.session && this._accounts.length > 0) {
 			return this._accounts;
 		}
@@ -970,11 +977,8 @@ export class WalletConnectAdapter implements WalletAdapter {
 
 		const signer = options?.signer;
 		if (signer !== undefined) {
-			// The wallet can change the accounts of a session; the store has the current ones
-			const topic = this.session.topic;
-			const current = this.storedSessions()?.find((s) => s.topic === topic) ?? this.session;
-			const held = this.extractAccounts(current.namespaces['algorand']?.accounts ?? []);
-			if (!held.some((a) => a.address === signer)) {
+			this._accounts = this.currentAccounts(this.session);
+			if (!this._accounts.some((a) => a.address === signer)) {
 				throw new SignerDisconnectedError(signer, this.id);
 			}
 		}

@@ -205,7 +205,7 @@ whether that account cannot sign until its wallet is connected again. It is reac
 never saved, and is `false` for watch accounts and while saved sessions are being restored.
 The picker shows such an account as **Not connected** and offers **Reconnect** for its
 wallet. A reconnect keeps the current account and reports it through `onAccountPicked`. If
-the wallet no longer has that account, nothing is reported and the list is shown.
+the wallet no longer has that account, nothing is reported and the view returns to the list.
 
 ### Signing (v2)
 

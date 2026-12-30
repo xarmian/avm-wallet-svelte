@@ -42,6 +42,8 @@
 
 	// Group accounts by wallet
 	const accountsByWallet = $derived(() => {
+		// The registry is not reactive: read the names and icons again once the wallets are ready.
+		void walletStore.initialized;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
 		const grouped = new Map<
 			string,
@@ -107,7 +109,9 @@
 			finishSignIn(await adapter.authenticate(account.address));
 		} catch (error) {
 			console.error('Sign-in failed:', error);
-			if (error instanceof SignerDisconnectedError) walletStore.markNotConnected(account);
+			if (error instanceof SignerDisconnectedError) {
+				walletStore.markNotConnected(account, registry.getAdapter(account.walletId)?.accounts);
+			}
 			uiStore.setAuthError(error instanceof Error ? error.message : 'Sign-in failed');
 			signInError = {
 				address: account.address,

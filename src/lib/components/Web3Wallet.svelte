@@ -298,11 +298,6 @@
 		currentView = 'add-account';
 	}
 
-	function openSelector() {
-		showList = true;
-		currentView = 'selector';
-	}
-
 	function closeList() {
 		showList = false;
 		currentView = 'selector';
@@ -415,7 +410,7 @@
 						{autoSignIn}
 						{onAccountPicked}
 						onBack={() => (currentView = 'selector')}
-						onPickNeeded={openSelector}
+						onPickNeeded={() => (currentView = 'selector')}
 						onClose={closeList}
 					/>
 				{/if}
@@ -473,7 +468,7 @@
 								{autoSignIn}
 								{onAccountPicked}
 								onBack={() => (currentView = 'selector')}
-								onPickNeeded={openSelector}
+								onPickNeeded={() => (currentView = 'selector')}
 								onClose={closeList}
 							/>
 						</div>

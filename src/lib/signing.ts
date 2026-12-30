@@ -192,7 +192,7 @@ export function createSigning(
 		);
 		const adapter = scope.registry.getAdapter(walletId);
 		if (!account || !adapter?.isConnected()) {
-			if (account && adapter) scope.walletStore.markNotConnected(account);
+			if (account && adapter) scope.walletStore.markNotConnected(account, adapter.accounts);
 			throw new SignerDisconnectedError(address, walletId);
 		}
 		if (account.isWatch || adapter.isWatchOnly) {
@@ -216,7 +216,7 @@ export function createSigning(
 			});
 		} catch (error) {
 			if (error instanceof SignerDisconnectedError) {
-				scope.walletStore.markNotConnected({ address, walletId });
+				scope.walletStore.markNotConnected({ address, walletId }, adapter.accounts);
 			}
 			throw error;
 		}

@@ -4,7 +4,7 @@
 	import { getContext } from 'svelte';
 	import { SCOPE_CONTEXT_KEY, type WalletScope } from '../state/scope.svelte.js';
 
-	const { registry } = getContext<WalletScope>(SCOPE_CONTEXT_KEY);
+	const { registry, walletStore } = getContext<WalletScope>(SCOPE_CONTEXT_KEY);
 
 	interface Props {
 		account: ConnectedAccount;
@@ -37,7 +37,11 @@
 	}: Props = $props();
 
 	// Get wallet info for the icon
-	const walletInfo = $derived(registry.getWalletInfo().find((w) => w.id === account.walletId));
+	const walletInfo = $derived.by(() => {
+		// The registry is not reactive: read it again once the wallets are ready.
+		void walletStore.initialized;
+		return registry.getWalletInfo().find((w) => w.id === account.walletId);
+	});
 
 	function formatAddress(address: string): string {
 		return `${address.slice(0, 6)}...${address.slice(-4)}`;
