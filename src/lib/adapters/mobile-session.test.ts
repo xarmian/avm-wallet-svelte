@@ -330,3 +330,22 @@ it('asks no phone to authenticate an account that the replaced session does not 
 	expect(error).toBeInstanceOf(SignerDisconnectedError);
 	expect(asked).toEqual([]);
 });
+
+it.each([
+	['Pera Wallet', PeraWalletAdapter],
+	['Defly Wallet', DeflyWalletAdapter]
+])('%s: connect rejects when the phone rejects the pairing', async (name, AdapterClass) => {
+	const adapter: Adapter = await load<Adapter>(AdapterClass);
+	const dialog = () => document.querySelector('[id$="-wallet-connect-modal-wrapper"]');
+
+	const rejected = expect(adapter.connect()).rejects.toThrow(`${name} declined the connection.`);
+	await vi.waitFor(() => expect(connectorOf(adapter)?.handshakeTopic).toBeTruthy());
+	expect(dialog()).not.toBeNull();
+	const phone = new WalletConnect({ uri: connectorOf(adapter)!.uri, storageId: 'phone-rejects' });
+	phone.on('session_request', () => phone.rejectSession());
+	await rejected;
+	expect(dialog()).toBeNull();
+
+	await pair(adapter, 'approves', peraAddress);
+	expect(adapter.accounts).toEqual([{ address: peraAddress }]);
+});
