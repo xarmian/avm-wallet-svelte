@@ -162,6 +162,11 @@ export class MobileSession {
 			if (connector?.connected && sdk.platform === 'mobile') {
 				const session = connector.session;
 				saveSession(this.id, session);
+				// It may already have received that the phone ended the session, and still be
+				// decrypting it. The newer connector does not get that message again.
+				connector.on('disconnect', () =>
+					localStorage.removeItem(sessionKey(this.id, session.clientId))
+				);
 				retire(connector);
 				sdk.connector = this.open(session);
 			} else {
