@@ -53,14 +53,20 @@
 		onBack?.();
 	}
 
+	// Stays set while the view is open: another try with this wallet is still a reconnect.
+	let reconnecting: WalletId | null = null;
+
 	onMount(() => {
 		const wallet = wallets.find((w) => w.id === reconnectWalletId);
 		reconnectWalletId = null;
-		if (wallet) handleConnect(wallet, true);
+		if (!wallet) return;
+		reconnecting = wallet.id;
+		handleConnect(wallet);
 	});
 
-	async function handleConnect(wallet: WalletInfo, isReconnect = false) {
+	async function handleConnect(wallet: WalletInfo) {
 		if (busyWallet) return;
+		const isReconnect = wallet.id === reconnecting;
 
 		const mine = { id: wallet.id, name: wallet.name, dismissals: dismissals(wallet.name) };
 		connecting = mine;

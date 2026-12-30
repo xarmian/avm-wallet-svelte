@@ -261,6 +261,9 @@ export function createWalletStore(scopeId = 'default') {
 				}
 			}
 
+			const added = newAccounts.map(keyOf);
+			notConnected = notConnected.filter((key) => !added.includes(key));
+
 			persist((saved) => [...saved, ...notIn(saved)]);
 
 			// Notify handlers
